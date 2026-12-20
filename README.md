@@ -14,6 +14,16 @@ pnpm dev
 bun dev
 ```
 
+`npm run dev` now automatically:
+- stops stale `next dev` processes for this project
+- clears the `.next` cache before startup
+
+If you need a faster startup without cleanup (not recommended when debugging static asset issues), use:
+
+```bash
+npm run dev:quick
+```
+
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.

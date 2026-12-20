@@ -1,27 +1,329 @@
+@import "tw-animate-css";
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
-body {
-  color: var(--foreground);
-  background: var(--background);
-  font-family: Arial, Helvetica, sans-serif;
-}
 
 @layer utilities {
   .text-balance {
     text-wrap: balance;
   }
+}
+
+.calendar-module .fc {
+  --fc-border-color: rgb(226 232 240);
+  --fc-page-bg-color: #ffffff;
+  --fc-neutral-bg-color: rgb(248 250 252);
+  --fc-non-business-color: rgba(148, 163, 184, 0.2);
+  --fc-today-bg-color: rgba(30, 58, 95, 0.08);
+  --fc-button-bg-color: #3451D1;
+  --fc-button-border-color: #3451D1;
+  --fc-button-hover-bg-color: #2940B5;
+  --fc-button-hover-border-color: #2940B5;
+  --fc-button-active-bg-color: #2940B5;
+  --fc-button-active-border-color: #2940B5;
+  --fc-event-border-color: transparent;
+}
+
+.calendar-module .fc .fc-toolbar-title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: rgb(15 23 42);
+}
+
+.calendar-module .fc .fc-button {
+  border-radius: 0.5rem;
+  text-transform: none;
+  box-shadow: none;
+}
+
+.calendar-module .fc .fc-timegrid-slot {
+  height: 2.6rem;
+}
+
+/* FullCalendar — servisní vzhled */
+.fc .fc-event {
+  border-radius: 6px;
+  border-width: 0 0 0 3px !important;
+  border-style: solid;
+  box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.08);
+  padding: 2px 4px;
+}
+.fc .fc-timegrid-slot {
+  border-color: #f1f5f9 !important;
+}
+.fc .fc-col-header-cell {
+  border-color: #e2e8f0 !important;
+  background: #f8fafc;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #475569;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.fc .fc-timegrid-axis {
+  font-size: 0.7rem;
+  color: #94a3b8;
+}
+.fc .fc-button {
+  font-size: 0.8rem !important;
+  font-weight: 600 !important;
+  background-color: white !important;
+  color: #334155 !important;
+  border-color: #e2e8f0 !important;
+  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05) !important;
+}
+.fc .fc-button-active,
+.fc .fc-button:hover {
+  background-color: #3451D1 !important;
+  color: white !important;
+  border-color: #3451D1 !important;
+}
+.fc .fc-now-indicator-line {
+  border-color: #ef4444;
+}
+
+@layer base {
+  .theme {
+    --font-heading: var(--font-sans);
+    --font-sans: var(--font-sans);
+  }
+  :root {
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.145 0 0);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --secondary-foreground: oklch(0.205 0 0);
+    --muted: oklch(0.97 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --ink-secondary: #475569;
+    --ink-tertiary: #64748b;
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --destructive: oklch(0.577 0.245 27.325);
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
+    --ring: oklch(0.708 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --radius: 0.75rem;
+    --brand: 124 58 237;
+    --status-waiting: 251 146 60;
+    --status-active: 59 130 246;
+    --status-done: 34 197 94;
+    --status-problem: 239 68 68;
+    --sidebar: oklch(0.985 0 0);
+    --sidebar-foreground: oklch(0.145 0 0);
+    --sidebar-primary: oklch(0.205 0 0);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.97 0 0);
+    --sidebar-accent-foreground: oklch(0.205 0 0);
+    --sidebar-border: oklch(0.922 0 0);
+    --sidebar-ring: oklch(0.708 0 0);
+  }
+  .dark {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --ink-secondary: #cbd5e1;
+    --ink-tertiary: #94a3b8;
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.488 0.243 264.376);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.556 0 0);
+  }
+  * {
+    border-color: var(--border);
+    outline-color: color-mix(in oklab, var(--ring) 50%, transparent);
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 10mm;
+  }
+
+  html,
+  body {
+    background: white !important;
+  }
+
+  .protocol-page-wrapper {
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .protocol-page {
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    width: 100% !important;
+    min-height: 277mm;
+    margin: 0 !important;
+    padding: 8mm !important;
+  }
+}
+
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    min-height: 44px;
+  }
+}
+
+.card {
+  @apply bg-white rounded-xl shadow-sm border border-slate-200;
+}
+.btn-primary {
+  @apply bg-brand-600 hover:bg-brand-700 text-white font-medium rounded-lg px-4 py-3 min-h-[48px] transition-colors;
+}
+.btn-secondary {
+  @apply bg-brand-100 hover:bg-brand-200 text-brand-700 font-medium rounded-lg px-4 py-3 min-h-[48px] transition-colors;
+}
+.nav-link {
+  @apply flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium text-gray-600 hover:bg-brand-50 hover:text-brand-700 transition-colors;
+}
+.nav-link.active {
+  @apply bg-brand-100 text-brand-700;
+}
+
+/* Fat-finger touch targets */
+.touch-target {
+  @apply min-h-[48px] min-w-[48px] flex items-center justify-center;
+}
+
+/* Formulářové prvky — větší na tabletu */
+input,
+textarea,
+select {
+  @apply min-h-[48px] py-3 text-base;
+}
+
+label {
+  @apply mb-1.5 block text-sm font-medium text-gray-700;
+}
+
+/* Karty — přidej cursor pointer pokud jsou klikatelné */
+.card-clickable {
+  @apply card cursor-pointer hover:shadow-md transition-shadow;
+}
+
+/* ===== DARK MODE OVERRIDES ===== */
+
+/* Paleta */
+:root {
+  --dm-bg: #0f172a;
+  --dm-surface: #1e293b;
+  --dm-surface-raised: #263248;
+  --dm-border: rgba(255,255,255,0.07);
+  --dm-border-strong: rgba(255,255,255,0.12);
+  --dm-text-primary: #f8fafc;
+  --dm-text-secondary: #cbd5e1;
+  --dm-text-muted: #94a3b8;
+}
+
+/* Pozadí stránky a body */
+.dark body { background-color: var(--dm-bg) !important; }
+.dark main { background-color: var(--dm-bg); }
+
+/* Bílé plochy -> tmavé karty */
+.dark .bg-white { background-color: var(--dm-surface) !important; }
+.dark .bg-gray-50 { background-color: var(--dm-bg) !important; }
+.dark .bg-slate-50 { background-color: var(--dm-bg) !important; }
+.dark .bg-gray-100 { background-color: var(--dm-surface-raised) !important; }
+.dark .bg-slate-100 { background-color: var(--dm-surface-raised) !important; }
+
+/* Ohraničení */
+.dark .border-gray-100 { border-color: var(--dm-border) !important; }
+.dark .border-gray-200 { border-color: var(--dm-border-strong) !important; }
+.dark .border-slate-100 { border-color: var(--dm-border) !important; }
+.dark .border-slate-200 { border-color: var(--dm-border-strong) !important; }
+.dark .divide-slate-100 > * + * { border-color: var(--dm-border) !important; }
+
+/* Text */
+.dark .text-slate-900 { color: var(--dm-text-primary) !important; }
+.dark .text-gray-900 { color: var(--dm-text-primary) !important; }
+.dark .text-slate-800 { color: var(--dm-text-primary) !important; }
+.dark .text-gray-800 { color: var(--dm-text-primary) !important; }
+.dark .text-slate-700 { color: #cbd5e1 !important; }
+.dark .text-gray-700 { color: #cbd5e1 !important; }
+.dark .text-slate-600 { color: #cbd5e1 !important; }
+.dark .text-gray-600 { color: #cbd5e1 !important; }
+
+/* Utility třídy .card a .nav-link */
+.dark .card { background-color: var(--dm-surface) !important; border-color: var(--dm-border-strong) !important; }
+.dark .nav-link { color: var(--dm-text-secondary) !important; }
+.dark .nav-link:hover { background-color: var(--dm-surface-raised) !important; color: var(--dm-text-primary) !important; }
+.dark .nav-link.active { background-color: rgba(124,58,237,0.15) !important; color: #a78bfa !important; }
+
+/* Inputy a formuláře */
+.dark input, .dark textarea, .dark select {
+  background-color: var(--dm-surface-raised) !important;
+  border-color: var(--dm-border-strong) !important;
+  color: var(--dm-text-primary) !important;
+}
+.dark input::placeholder, .dark textarea::placeholder { color: var(--dm-text-muted) !important; }
+
+/* Tabulky */
+.dark thead { background-color: var(--dm-bg) !important; }
+.dark tr:hover { background-color: var(--dm-surface-raised) !important; }
+.dark th { color: var(--dm-text-muted) !important; border-color: var(--dm-border) !important; }
+.dark td { border-color: var(--dm-border) !important; color: #cbd5e1 !important; }
+
+/* Stínování */
+.dark .shadow-sm { box-shadow: 0 1px 3px rgba(0,0,0,0.4) !important; }
+.dark .shadow { box-shadow: 0 2px 6px rgba(0,0,0,0.5) !important; }
+.dark .shadow-lg { box-shadow: 0 8px 24px rgba(0,0,0,0.6) !important; }
+
+/* Sidebar */
+.dark aside { background-color: var(--dm-bg) !important; border-color: var(--dm-border) !important; }
+
+/* Modals a dropdowns */
+.dark [role="dialog"] { background-color: var(--dm-surface) !important; }
+
+.mechaniq-topbar {
+  background-color: white;
+}
+.dark .mechaniq-topbar {
+  background-color: #0f172a;
 }

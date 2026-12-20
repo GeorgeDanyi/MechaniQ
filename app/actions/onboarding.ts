@@ -1,0 +1,30 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { createServerActionClient } from "@supabase/auth-helpers-nextjs";
+import { cookies } from "next/headers";
+import type { Database } from "@/lib/database.types";
+
+export async function dismissOnboardingChecklist(): Promise<{ success: boolean; error?: string }> {
+  const supabase = createServerActionClient<Database>({ cookies });
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return { success: false, error: "Uživatel není přihlášen." };
+  }
+
+  const { error } = await supabase
+    .from("profiles")
+    .update({ onboarding_dismissed: true } as never)
+    .eq("id", user.id);
+
+  if (error) {
+    return { success: false, error: error.message };
+  }
+
+  revalidatePath("/dashboard");
+  return { success: true };
+}

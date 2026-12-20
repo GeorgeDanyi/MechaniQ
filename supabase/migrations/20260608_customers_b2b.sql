@@ -1,0 +1,3 @@
+ALTER TABLE customers
+  ADD COLUMN IF NOT EXISTS customer_type TEXT NOT NULL DEFAULT 'fyzicka',
+  ADD COLUMN IF NOT EXISTS ico TEXT;
