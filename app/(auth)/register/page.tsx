@@ -1,13 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, useState, useTransition } from "react";
 import { CheckCircle2, Wrench } from "lucide-react";
 import { registerAction } from "@/app/actions/auth";
 
+function getSafeNext(raw: string | null): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) {
+    return "/dashboard";
+  }
+  return raw;
+}
+
 export default function RegisterPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const nextPath = getSafeNext(searchParams.get("next"));
   const [error, setError] = useState<string | null>(null);
   const [needsEmailConfirm, setNeedsEmailConfirm] = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -26,7 +35,7 @@ export default function RegisterPage() {
     setError(null);
 
     if (!formValues.accept_terms) {
-      setError("Pro registraci potvrďte souhlas s obchodními podmínkami a ochranou osobních údajů.");
+      setError("Pro registraci potvrďte souhlas s VOP, zpracovatelskou smlouvou (DPA) a ochranou osobních údajů.");
       return;
     }
 
@@ -38,6 +47,7 @@ export default function RegisterPage() {
     data.append("confirm_password", formValues.confirm_password);
     data.append("phone", formValues.phone);
     data.append("accept_terms", String(formValues.accept_terms));
+    data.append("next", nextPath);
 
     startTransition(async () => {
       const result = await registerAction(data);
@@ -52,7 +62,7 @@ export default function RegisterPage() {
         return;
       }
 
-      router.push("/dashboard");
+      router.push(nextPath);
       router.refresh();
     });
   };
@@ -213,6 +223,10 @@ export default function RegisterPage() {
             Souhlasím s{" "}
             <Link href="/vop" target="_blank" className="font-medium text-brand-600 underline hover:text-brand-700">
               Všeobecnými obchodními podmínkami
+            </Link>
+            ,{" "}
+            <Link href="/dpa" target="_blank" className="font-medium text-brand-600 underline hover:text-brand-700">
+              Smlouvou o zpracování osobních údajů (DPA)
             </Link>{" "}
             a beru na vědomí{" "}
             <Link href="/ochrana-udaju" target="_blank" className="font-medium text-brand-600 underline hover:text-brand-700">

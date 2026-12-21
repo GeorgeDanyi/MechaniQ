@@ -8,9 +8,19 @@ import {
   ChevronRight,
   ChevronDown,
   CalendarDays,
+  Check,
+  ClipboardPlus,
+  Inbox,
   Plus,
+  X,
 } from "lucide-react";
-import { createAppointment, deleteAppointment, updateAppointment } from "@/app/actions/appointments";
+import {
+  convertBookingRequestToWorkOrder,
+  createAppointment,
+  deleteAppointment,
+  updateAppointment,
+  updateBookingRequestStatus,
+} from "@/app/actions/appointments";
 import { FormModal } from "@/components/ui/form-modal";
 import { toastError, toastSuccess } from "@/lib/toast";
 import { MiniCalendar } from "./mini-calendar";
@@ -64,6 +74,20 @@ type WorkOrderCalendarItem = {
   vehicle_model: string | null;
 };
 
+export type PendingBookingRequestItem = {
+  id: string;
+  customer_name: string;
+  customer_phone: string;
+  customer_email: string | null;
+  license_plate: string;
+  vehicle_info: string | null;
+  service_type: string;
+  preferred_date: string;
+  preferred_time: string;
+  note: string | null;
+  created_at: string;
+};
+
 type CalendarPageContentProps = {
   initialAppointments: CalendarAppointment[];
   customers: AppointmentFormCustomer[];
@@ -79,6 +103,7 @@ type CalendarPageContentProps = {
     opens_at: string | null;
     closes_at: string | null;
   }>;
+  pendingBookings?: PendingBookingRequestItem[];
   rescheduleOrder?: {
     id: string;
     customer_id: string | null;
@@ -248,6 +273,7 @@ export function CalendarPageContent({
   businessName,
   currentUserName,
   workingHours,
+  pendingBookings = [],
   rescheduleOrder,
 }: CalendarPageContentProps) {
   const router = useRouter();
@@ -258,6 +284,8 @@ export function CalendarPageContent({
       appointment_type: normalizeAppointmentType(item.appointment_type),
     }))
   );
+  const [bookingQueue, setBookingQueue] = useState<PendingBookingRequestItem[]>(pendingBookings);
+  const [bookingBusyId, setBookingBusyId] = useState<string | null>(null);
   const [isModalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formInitialValues, setFormInitialValues] = useState<AppointmentFormValues>(getDefaultFormState());
@@ -766,8 +794,113 @@ export function CalendarPageContent({
     return "Seznam";
   }, [view]);
 
+  const handleBookingConfirm = (id: string) => {
+    setBookingBusyId(id);
+    startTransition(async () => {
+      const res = await updateBookingRequestStatus(id, "confirmed");
+      setBookingBusyId(null);
+      if (!res.success) {
+        toastError(res.error ?? "Rezervaci se nepodařilo potvrdit.");
+        return;
+      }
+      setBookingQueue((prev) => prev.filter((b) => b.id !== id));
+      toastSuccess("Online rezervace byla potvrzena v kalendáři.");
+      router.refresh();
+    });
+  };
+
+  const handleBookingDismiss = (id: string) => {
+    setBookingBusyId(id);
+    startTransition(async () => {
+      const res = await updateBookingRequestStatus(id, "cancelled");
+      setBookingBusyId(null);
+      if (!res.success) {
+        toastError(res.error ?? "Rezervaci se nepodařilo zamítnout.");
+        return;
+      }
+      setBookingQueue((prev) => prev.filter((b) => b.id !== id));
+      toastSuccess("Online rezervace byla zamítnuta a termín odstraněn.");
+      router.refresh();
+    });
+  };
+
+  const handleBookingConvert = (id: string) => {
+    setBookingBusyId(id);
+    startTransition(async () => {
+      const res = await convertBookingRequestToWorkOrder(id);
+      setBookingBusyId(null);
+      if (!res.success || !res.workOrderId) {
+        toastError(res.error ?? "Zakázku se nepodařilo založit.");
+        return;
+      }
+      setBookingQueue((prev) => prev.filter((b) => b.id !== id));
+      toastSuccess("Zakázka z online rezervace byla založena.");
+      router.push(`/dashboard/zakazky/${res.workOrderId}`);
+    });
+  };
+
   return (
     <section className="flex h-[calc(100vh-90px)] flex-col overflow-hidden">
+      {bookingQueue.length > 0 ? (
+        <div className="mb-2 shrink-0 rounded-xl border border-brand-200 bg-brand-50/70 px-3.5 py-2.5">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-brand-900">
+              <Inbox className="h-4 w-4 text-brand-600" />
+              <span>Nové online rezervace ({bookingQueue.length})</span>
+            </div>
+            <span className="text-[11px] text-brand-700">Termíny jsou předběžně zapsané v kalendáři</span>
+          </div>
+          <div className="flex max-h-32 flex-col gap-1.5 overflow-y-auto pr-1">
+            {bookingQueue.map((booking) => (
+              <div
+                key={booking.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand-100 bg-white px-3 py-2 text-xs"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-slate-900">
+                    {booking.preferred_date} {booking.preferred_time} · {booking.service_type}
+                  </p>
+                  <p className="truncate text-slate-600">
+                    {booking.customer_name} ({booking.customer_phone}) ·{" "}
+                    <span className="font-medium text-brand-700">{booking.license_plate}</span>
+                    {booking.vehicle_info ? ` · ${booking.vehicle_info}` : ""}
+                    {booking.note ? ` · „${booking.note}“` : ""}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={bookingBusyId === booking.id}
+                    onClick={() => handleBookingConvert(booking.id)}
+                    className="inline-flex h-7 items-center gap-1 rounded-md bg-brand-600 px-2.5 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+                  >
+                    <ClipboardPlus className="h-3.5 w-3.5" />
+                    Založit zakázku
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bookingBusyId === booking.id}
+                    onClick={() => handleBookingConfirm(booking.id)}
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    Potvrdit
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bookingBusyId === booking.id}
+                    onClick={() => handleBookingDismiss(booking.id)}
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-600 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                    title="Zamítnout rezervaci"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="mb-1 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-2.5 py-1">
           <div className="flex min-w-0 items-center gap-2">

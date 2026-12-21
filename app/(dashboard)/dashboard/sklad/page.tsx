@@ -13,6 +13,7 @@ import type {
   TyreSetStatus,
 } from "@/lib/inventory-types";
 import { formatLicensePlate } from "@/lib/vehicle-format";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +42,9 @@ async function SkladPageData({ initialTab }: { initialTab?: string }) {
 
   if (!user) return null;
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  const tenantId = access.tenantUserId;
+
   const [
     { data: itemsData },
     { data: tyreSetsData },
@@ -50,24 +54,24 @@ async function SkladPageData({ initialTab }: { initialTab?: string }) {
     supabase
       .from("inventory_items")
       .select("*")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("name", { ascending: true }),
     supabase
       .from("tyre_sets")
       .select(
         "*, customer:customers(id, full_name, phone), vehicle:vehicles(id, license_plate, make, model)"
       )
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("stored_at", { ascending: false }),
     supabase
       .from("customers")
       .select("id, full_name")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("full_name", { ascending: true }),
     supabase
       .from("vehicles")
       .select("id, customer_id, license_plate, make, model")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("license_plate", { ascending: true }),
   ]);
 

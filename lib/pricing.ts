@@ -41,10 +41,10 @@ export const PRICING_PLANS: PricingPlan[] = [
     features: [
       "Neomezený počet zákazníků, vozidel a zakázek",
       "Digitální příjem s nákresem poškození a podpisem na tabletu",
-      "Fakturace v PDF s QR platbou, ISDOC 6.0.2 a ARES",
+      "Fakturace v PDF s QR platbou, ISDOC a napojením na ARES",
       "Kalendář týdenního plánování a sklad dílů",
       "Zákaznický portál pro online schválení opravy",
-      "Možnost dokupovat SMS kredity dle potřeby",
+      "1-klik komunikace se zákazníky přes WhatsApp a e-mail",
     ],
   },
   {
@@ -60,10 +60,10 @@ export const PRICING_PLANS: PricingPlan[] = [
     maxMechanicsLabel: "Až 5 mechaniků",
     features: [
       "Vše z tarifu Solo",
-      "150 SMS kreditů měsíčně v ceně + automatické SMS notifikace",
-      "Autopilot připomínek STK, výměny oleje, přezutí a recenzí",
-      "Pneuhotel s evidencí regálů, dezénu a tiskem štítků",
-      "DVI digitální kontrola vozidla s fotodokumentací",
+      "Autopilot e-mailových a WhatsApp připomínek STK, oleje, přezutí a recenzí",
+      "Pneuhotel s evidencí regálů, dezénu a tiskem QR štítků",
+      "DVI digitální kontrola vozidla s fotodokumentací a stopkami mechanika",
+      "Online rezervační stránka pro váš web a Google profil",
       "Analytika marží, vytížení a přehled pohledávek",
     ],
   },
@@ -78,10 +78,10 @@ export const PRICING_PLANS: PricingPlan[] = [
     maxMechanicsLabel: "Neomezený tým",
     features: [
       "Vše z tarifu Dílna",
-      "400 SMS kreditů měsíčně v ceně",
-      "Prioritní podpora a pomoc s migrací dat z původního systému",
-      "Hromadný CSV import a pokročilé účetní exporty",
-      "Připraveno pro týmové role, online rezervace a B2B flotily",
+      "Týmové účty a role (Majitel, Příjmový technik, Mechanik)",
+      "Hromadná měsíční B2B fakturace firemních flotil",
+      "AI import dodacích listů dílů (Auto Kelly, Inter Cars, Elit)",
+      "Hromadný CSV import, účetní exporty a prioritní podpora",
     ],
   },
 ];

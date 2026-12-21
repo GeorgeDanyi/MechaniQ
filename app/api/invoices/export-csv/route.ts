@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { formatInvoiceVariableSymbol } from "@/lib/czech-iban";
 import type { Database, InvoiceStatus } from "@/lib/database.types";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -52,6 +53,11 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Uživatel není přihlášen." }, { status: 401 });
   }
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  if (!access.canAccessFinance) {
+    return NextResponse.json({ error: "Nemáte oprávnění pro export faktur." }, { status: 403 });
+  }
+
   const url = new URL(request.url);
   const statusFilter = url.searchParams.get("status") ?? "all";
 
@@ -60,7 +66,7 @@ export async function GET(request: Request) {
     .select(
       "invoice_number, issue_date, tax_point_date, due_date, paid_at, status, payment_method, subtotal, tax_rate, tax_amount, total, customer_dic, customer:customers(full_name, ico, dic), work_order:work_orders(order_number)"
     )
-    .eq("user_id", user.id)
+    .eq("user_id", access.tenantUserId)
     .order("issue_date", { ascending: false });
 
   if (error) {

@@ -89,6 +89,7 @@ async function DashboardStatisticsPageData({
   if (!access.canAccessAnalytics) {
     redirect("/dashboard");
   }
+  const tenantId = access.tenantUserId;
 
   const period = parsePeriod(searchParams?.period);
   const { start, end } = getPeriodBounds(period);
@@ -111,15 +112,15 @@ async function DashboardStatisticsPageData({
     smsSentResult,
     profileResult,
   ] = await Promise.all([
-    rpcClient.rpc("dashboard_orders_last_30_days", { p_user_id: user.id }),
-    rpcClient.rpc("dashboard_revenue_last_6_months", { p_user_id: user.id }),
+    rpcClient.rpc("dashboard_orders_last_30_days", { p_user_id: tenantId }),
+    rpcClient.rpc("dashboard_revenue_last_6_months", { p_user_id: tenantId }),
     rpcClient.rpc("dashboard_status_overview", {
-      p_user_id: user.id,
+      p_user_id: tenantId,
       p_from: startIso,
       p_to: endIso,
     }),
     rpcClient.rpc("dashboard_top_customers", {
-      p_user_id: user.id,
+      p_user_id: tenantId,
       p_from: startIso,
       p_to: endIso,
       p_limit: 10,
@@ -127,26 +128,26 @@ async function DashboardStatisticsPageData({
     supabase
       .from("work_orders")
       .select("id, total_price")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .in("status", ["done", "delivered"])
       .gte("created_at", startIso)
       .lt("created_at", endIso),
     supabase
       .from("work_orders")
       .select("id, total_price, approval_status")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .in("status", ["received", "diagnosis", "in_progress", "waiting_parts", "waiting_customer"]),
     supabase
       .from("sms_log")
       .select("id", { count: "exact", head: true })
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .eq("status", "sent")
       .gte("created_at", startIso)
       .lt("created_at", endIso),
     supabase
       .from("profiles")
       .select("plan")
-      .eq("id", user.id)
+      .eq("id", tenantId)
       .maybeSingle(),
   ]);
 

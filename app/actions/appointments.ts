@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createServerActionClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
 import type { Database, TableRow } from "@/lib/database.types";
+import { assertWorkshopWriteAccess } from "@/lib/workshop-access";
 
 type Appointment = TableRow<"appointments">;
 type SupabaseMessageError = { message: string } | null;
@@ -28,7 +29,12 @@ async function getAuthenticatedContext() {
     return { supabase, userId: null as string | null, error: "Uživatel není přihlášen." };
   }
 
-  return { supabase, userId: user.id, error: null as string | null };
+  const check = await assertWorkshopWriteAccess(supabase, user.id);
+  if (!check.allowed) {
+    return { supabase, userId: null as string | null, error: check.error };
+  }
+
+  return { supabase, userId: check.access.tenantUserId, error: null as string | null };
 }
 
 async function validateOwnership(
@@ -304,47 +310,211 @@ export async function deleteAppointment(id: string): Promise<AppointmentActionRe
   return { success: true };
 }
 
-export async function acceptVehicle(appointmentId: string): Promise<{ success: boolean; error?: string }> {
-  const supabase = createServerActionClient<Database>({ cookies });
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { success: false, error: "Nepřihlášen" };
+export async function acceptVehicle(appointmentId: string): Promise<{ success: boolean; error?: string; workOrderId?: string }> {
+  const { supabase, userId, error: authError } = await getAuthenticatedContext();
+  if (!userId) return { success: false, error: authError ?? "Nepřihlášen" };
 
   const { data: appt } = await supabase
     .from("appointments")
-    .select("id, title, vehicle_id, vehicle:vehicles(customer_id)")
+    .select("id, title, customer_id, vehicle_id, vehicle:vehicles(customer_id)")
     .eq("id", appointmentId)
-    .eq("user_id", user.id)
+    .eq("user_id", userId)
     .maybeSingle();
 
   if (!appt) return { success: false, error: "Termín nenalezen" };
 
   const apptRow = appt as unknown as {
+    id: string;
     title?: string | null;
+    customer_id?: string | null;
     vehicle_id?: string | null;
     vehicle?: { customer_id?: string | null } | Array<{ customer_id?: string | null }> | null;
   };
 
   const vehicle = Array.isArray(apptRow.vehicle) ? apptRow.vehicle[0] : apptRow.vehicle;
-  const customerId = vehicle?.customer_id;
+  const customerId = apptRow.customer_id ?? vehicle?.customer_id ?? null;
   const vehicleId = apptRow.vehicle_id ?? null;
 
   if (!customerId || !vehicleId) return { success: false, error: "Vozidlo nebo zákazník chybí" };
 
-  const workOrdersTable = supabase.from("work_orders") as unknown as {
-    insert: (values: Record<string, unknown>) => Promise<{ error: { message: string } | null }>;
+  const { data: createdOrder, error: insertError } = await supabase
+    .from("work_orders")
+    .insert({
+      user_id: userId,
+      customer_id: customerId,
+      vehicle_id: vehicleId,
+      title: apptRow.title || "Servisní zakázka",
+      status: "received",
+    } as never)
+    .select("id")
+    .single();
+
+  if (insertError || !createdOrder) {
+    return { success: false, error: insertError?.message ?? "Zakázku se nepodařilo vytvořit." };
+  }
+
+  const workOrderId = (createdOrder as { id: string }).id;
+  await Promise.all([
+    supabase.from("work_order_status_logs").insert({
+      work_order_id: workOrderId,
+      user_id: userId,
+      from_status: null,
+      to_status: "received",
+    } as never),
+    supabase
+      .from("appointments")
+      .update({ work_order_id: workOrderId } as never)
+      .eq("id", appointmentId)
+      .eq("user_id", userId),
+  ]);
+
+  revalidateCalendarPaths();
+  revalidatePath("/dashboard/zakazky");
+  return { success: true, workOrderId };
+}
+
+export async function updateBookingRequestStatus(
+  bookingId: string,
+  status: "confirmed" | "cancelled"
+): Promise<{ success: boolean; error?: string }> {
+  if (!bookingId) return { success: false, error: "Chybí ID rezervace." };
+  const { supabase, userId, error: authError } = await getAuthenticatedContext();
+  if (!userId) return { success: false, error: authError ?? "Uživatel není přihlášen." };
+
+  const rawSupabase = supabase as unknown as {
+    from: (table: string) => {
+      select: (q: string) => {
+        eq: (c: string, v: string) => {
+          eq: (c: string, v: string) => {
+            maybeSingle: () => Promise<{ data: { id: string; appointment_id: string | null } | null }>;
+          };
+        };
+      };
+      update: (v: Record<string, unknown>) => {
+        eq: (c: string, v: string) => {
+          eq: (c: string, v: string) => Promise<{ error: { message: string } | null }>;
+        };
+      };
+    };
   };
 
-  const { error: insertError } = await workOrdersTable.insert({
-    user_id: user.id,
-    customer_id: customerId,
-    vehicle_id: vehicleId,
-    title: apptRow.title || "Servisní zakázka",
-    status: "received",
-  });
+  const { data: booking } = await rawSupabase
+    .from("booking_requests")
+    .select("id, appointment_id")
+    .eq("id", bookingId)
+    .eq("user_id", userId)
+    .maybeSingle();
 
-  if (insertError) return { success: false, error: insertError.message };
+  if (!booking) return { success: false, error: "Online rezervace nebyla nalezena." };
 
+  const { error } = await rawSupabase
+    .from("booking_requests")
+    .update({ status })
+    .eq("id", bookingId)
+    .eq("user_id", userId);
+
+  if (error) return { success: false, error: error.message };
+
+  // When dismissing/cancelling a booking request, also remove its auto-created calendar appointment
+  if (status === "cancelled" && booking.appointment_id) {
+    await supabase
+      .from("appointments")
+      .delete()
+      .eq("id", booking.appointment_id)
+      .eq("user_id", userId);
+  }
+
+  revalidateCalendarPaths();
   return { success: true };
+}
+
+export async function convertBookingRequestToWorkOrder(
+  bookingId: string
+): Promise<{ success: boolean; error?: string; workOrderId?: string }> {
+  if (!bookingId) return { success: false, error: "Chybí ID rezervace." };
+  const { supabase, userId, error: authError } = await getAuthenticatedContext();
+  if (!userId) return { success: false, error: authError ?? "Uživatel není přihlášen." };
+
+  const rawSupabase = supabase as unknown as {
+    from: (table: string) => {
+      select: (q: string) => {
+        eq: (c: string, v: string) => {
+          eq: (c: string, v: string) => {
+            maybeSingle: () => Promise<{
+              data: {
+                id: string;
+                customer_id: string | null;
+                vehicle_id: string | null;
+                appointment_id: string | null;
+                service_type: string;
+                note: string | null;
+                preferred_date: string;
+              } | null;
+            }>;
+          };
+        };
+      };
+      update: (v: Record<string, unknown>) => {
+        eq: (c: string, v: string) => {
+          eq: (c: string, v: string) => Promise<{ error: { message: string } | null }>;
+        };
+      };
+    };
+  };
+
+  const { data: booking } = await rawSupabase
+    .from("booking_requests")
+    .select("id, customer_id, vehicle_id, appointment_id, service_type, note, preferred_date")
+    .eq("id", bookingId)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (!booking) return { success: false, error: "Online rezervace nebyla nalezena." };
+  if (!booking.customer_id || !booking.vehicle_id) {
+    return { success: false, error: "Rezervace nemá přiřazeného zákazníka nebo vozidlo." };
+  }
+
+  const { data: createdOrder, error: orderError } = await supabase
+    .from("work_orders")
+    .insert({
+      user_id: userId,
+      customer_id: booking.customer_id,
+      vehicle_id: booking.vehicle_id,
+      title: booking.service_type || "Online rezervace",
+      description: booking.note || null,
+      status: "received",
+      scheduled_date: booking.preferred_date || null,
+    } as never)
+    .select("id")
+    .single();
+
+  if (orderError || !createdOrder) {
+    return { success: false, error: orderError?.message ?? "Zakázku se nepodařilo vytvořit." };
+  }
+
+  const workOrderId = (createdOrder as { id: string }).id;
+  await Promise.all([
+    supabase.from("work_order_status_logs").insert({
+      work_order_id: workOrderId,
+      user_id: userId,
+      from_status: null,
+      to_status: "received",
+    } as never),
+    rawSupabase
+      .from("booking_requests")
+      .update({ status: "converted" })
+      .eq("id", bookingId)
+      .eq("user_id", userId),
+    booking.appointment_id
+      ? supabase
+          .from("appointments")
+          .update({ work_order_id: workOrderId } as never)
+          .eq("id", booking.appointment_id)
+          .eq("user_id", userId)
+      : Promise.resolve(),
+  ]);
+
+  revalidateCalendarPaths();
+  revalidatePath("/dashboard/zakazky");
+  return { success: true, workOrderId };
 }

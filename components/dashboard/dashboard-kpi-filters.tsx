@@ -329,7 +329,7 @@ export function DashboardKpiFilters({
 
             {radarAlerts.pendingApprovalCount > 0 ? (
               <Link
-                href="/dashboard/zakazky?status=waiting_customer"
+                href="/dashboard/zakazky?status=pending_approval"
                 className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800 transition hover:bg-amber-100"
               >
                 <Clock3 className="h-3.5 w-3.5" />

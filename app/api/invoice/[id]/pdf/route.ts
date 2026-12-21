@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import type { Database } from "@/lib/database.types";
 import { generateInvoicePdf } from "@/lib/invoice-pdf-generator";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 export const runtime = "nodejs";
 
@@ -19,6 +20,11 @@ export async function GET(
     return NextResponse.json({ error: "Uživatel není přihlášen." }, { status: 401 });
   }
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  if (!access.canAccessFinance) {
+    return NextResponse.json({ error: "Nemáte oprávnění pro přístup k fakturám." }, { status: 403 });
+  }
+
   const invoiceId = params.id;
   if (!invoiceId) {
     return NextResponse.json({ error: "Chybí identifikátor faktury." }, { status: 400 });
@@ -26,7 +32,7 @@ export async function GET(
 
   const result = await generateInvoicePdf(
     supabase as unknown as Parameters<typeof generateInvoicePdf>[0],
-    user.id,
+    access.tenantUserId,
     invoiceId
   );
   if (!result.success) {

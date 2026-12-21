@@ -2,10 +2,12 @@ import "server-only";
 
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import type { Database } from "@/lib/database.types";
+import { SMS_FEATURE_ENABLED } from "@/lib/feature-flags";
 
 export const SMS_ENABLED_PLANS = new Set(["dilna", "pro", "business", "enterprise"]);
 
 export function hasSmsPlanAccess(plan: string | null | undefined, smsCredits?: number | null): boolean {
+  if (!SMS_FEATURE_ENABLED) return false;
   if (typeof smsCredits === "number" && smsCredits > 0) return true;
   if (!plan) return false;
   return SMS_ENABLED_PLANS.has(plan.trim().toLowerCase());
@@ -96,6 +98,14 @@ export async function sendSMS(
   message: string,
   options: SendSmsOptions
 ): Promise<SendSmsResult> {
+  if (!SMS_FEATURE_ENABLED) {
+    return {
+      success: false,
+      error: "SMS modul je dočasně pozastaven. Použijte E-mail nebo WhatsApp.",
+      code: "PLAN_NOT_ALLOWED",
+    };
+  }
+
   const token = process.env.SMSAPI_TOKEN;
   const sender = (process.env.SMSAPI_SENDER ?? "").trim();
   const normalizedPhone = normalizePhone(phone);

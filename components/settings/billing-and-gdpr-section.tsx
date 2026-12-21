@@ -22,6 +22,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { SMS_FEATURE_ENABLED } from "@/lib/feature-flags";
 import {
   getPlanDisplayName,
   getSubscriptionStatusLabel,
@@ -225,10 +226,14 @@ export function BillingAndGdprSection({
           <div>
             <div className="flex items-center gap-2">
               <CreditCard className="h-5 w-5 text-brand-600" />
-              <h2 className="text-lg font-semibold text-slate-900">Předplatné a SMS kredity</h2>
+              <h2 className="text-lg font-semibold text-slate-900">
+                {SMS_FEATURE_ENABLED ? "Předplatné a SMS kredity" : "Předplatné"}
+              </h2>
             </div>
             <p className="mt-1 text-sm text-slate-600">
-              Správa tarifu, zúčtovacího období a kreditní peněženky pro odesílání SMS.
+              {SMS_FEATURE_ENABLED
+                ? "Správa tarifu, zúčtovacího období a kreditní peněženky pro odesílání SMS."
+                : "Správa tarifu, fakturačního období a platební karty."}
             </p>
           </div>
           {hasStripeCustomer ? (
@@ -245,7 +250,7 @@ export function BillingAndGdprSection({
           ) : null}
         </div>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <div className={`mt-4 grid gap-3 ${SMS_FEATURE_ENABLED ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
             <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Aktuální tarif</p>
             <div className="mt-1.5 flex items-center gap-2">
@@ -269,13 +274,15 @@ export function BillingAndGdprSection({
             </p>
           </div>
 
-          <div className="rounded-lg border border-brand-200 bg-brand-50/50 p-3.5">
-            <p className="text-xs font-medium uppercase tracking-wide text-brand-700">Zůstatek SMS kreditů</p>
-            <div className="mt-1.5 flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-brand-700">{czkFormatter.format(smsCredits)}</span>
-              <span className="text-xs text-brand-700/80">SMS segmentů</span>
+          {SMS_FEATURE_ENABLED ? (
+            <div className="rounded-lg border border-brand-200 bg-brand-50/50 p-3.5">
+              <p className="text-xs font-medium uppercase tracking-wide text-brand-700">Zůstatek SMS kreditů</p>
+              <div className="mt-1.5 flex items-baseline gap-2">
+                <span className="text-2xl font-bold text-brand-700">{czkFormatter.format(smsCredits)}</span>
+                <span className="text-xs text-brand-700/80">SMS segmentů</span>
+              </div>
             </div>
-          </div>
+          ) : null}
         </div>
 
         {!stripeConfigured ? (
@@ -317,9 +324,10 @@ export function BillingAndGdprSection({
 
           <div className="mt-3 grid gap-4 lg:grid-cols-3">
             {PRICING_PLANS.map((tier) => {
-              const isCurrent =
+              const isCurrentActiveExact =
                 plan.toLowerCase() === tier.id &&
-                (subscriptionStatus === "active" || subscriptionStatus === "trialing");
+                subscriptionStatus === "active" &&
+                (billingInterval === "yearly" ? "yearly" : "monthly") === selectedInterval;
               const price =
                 selectedInterval === "yearly" ? tier.yearlyMonthlyEquivalentCzk : tier.monthlyPriceCzk;
 
@@ -346,7 +354,7 @@ export function BillingAndGdprSection({
                   <p className="text-[11px] text-slate-500">
                     {selectedInterval === "yearly"
                       ? `Roční fakturace ${czkFormatter.format(tier.yearlyTotalCzk)} Kč`
-                      : `V ceně ${tier.includedMonthlySms} SMS / měsíc`}
+                      : "Měsíční fakturace bez závazku"}
                   </p>
 
                   <ul className="mt-3 flex-1 space-y-1.5 text-xs text-slate-700">
@@ -360,7 +368,7 @@ export function BillingAndGdprSection({
 
                   <Button
                     type="button"
-                    disabled={loadingAction !== null || (isCurrent && subscriptionStatus === "active")}
+                    disabled={loadingAction !== null || isCurrentActiveExact}
                     onClick={() => startPlanCheckout(tier.id)}
                     className={`mt-4 w-full ${
                       tier.highlighted
@@ -370,9 +378,11 @@ export function BillingAndGdprSection({
                   >
                     {loadingAction === `plan:${tier.id}`
                       ? "Přesměrovávám..."
-                      : isCurrent && subscriptionStatus === "active"
+                      : isCurrentActiveExact
                         ? "Aktivní tarif"
-                        : `Zvolit ${tier.name}`}
+                        : subscriptionStatus === "active"
+                          ? `Změnit na ${tier.name} (Stripe)`
+                          : `Zvolit ${tier.name}`}
                   </Button>
                 </div>
               );
@@ -380,6 +390,7 @@ export function BillingAndGdprSection({
           </div>
         </div>
 
+        {SMS_FEATURE_ENABLED ? (
         <div className="mt-6 border-t border-slate-100 pt-5">
           <div className="flex items-center gap-2">
             <MessageSquare className="h-4 w-4 text-brand-600" />
@@ -463,6 +474,7 @@ export function BillingAndGdprSection({
             </div>
           ) : null}
         </div>
+        ) : null}
       </article>
 
       <article className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">

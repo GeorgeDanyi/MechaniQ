@@ -2,12 +2,19 @@ import Link from "next/link";
 import { createServerComponentClient } from "@supabase/auth-helpers-nextjs";
 import { ArrowLeft } from "lucide-react";
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { ensureDefaultSmsTemplates } from "@/app/actions/sms-templates";
 import { SmsTemplatesSettings } from "@/components/sms/sms-templates-settings";
 import { Button } from "@/components/ui/button";
 import type { Database } from "@/lib/database.types";
+import { SMS_FEATURE_ENABLED } from "@/lib/feature-flags";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 export default async function SmsNastaveniPage() {
+  if (!SMS_FEATURE_ENABLED) {
+    redirect("/dashboard/nastaveni");
+  }
+
   const supabase = createServerComponentClient<Database>({ cookies });
   const {
     data: { user },
@@ -15,12 +22,17 @@ export default async function SmsNastaveniPage() {
 
   if (!user) return null;
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  if (!access.canManageTeam) {
+    redirect("/dashboard/zakazky");
+  }
+
   await ensureDefaultSmsTemplates();
 
   const { data } = await supabase
     .from("sms_templates")
     .select("id, name, trigger, message, is_active")
-    .eq("user_id", user.id);
+    .eq("user_id", access.tenantUserId);
   const templates = (data ?? []) as Array<{
     id: string;
     name: string;

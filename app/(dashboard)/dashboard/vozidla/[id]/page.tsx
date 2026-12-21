@@ -6,6 +6,7 @@ import type { Database, TableRow } from "@/lib/database.types";
 import type { TyreRimType, TyreSeason, TyreSetRow, TyreSetStatus } from "@/lib/inventory-types";
 import { formatCustomerName } from "@/lib/utils";
 import { formatLicensePlate } from "@/lib/vehicle-format";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 type Vehicle = TableRow<"vehicles">;
 type Customer = TableRow<"customers">;
@@ -26,26 +27,29 @@ export default async function VehicleDetailPage({
 
   if (!user) return null;
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  const tenantId = access.tenantUserId;
+
   const vehicleId = params.id;
   const [{ data: vehicle }, { data: customers }, { data: workOrders }, { data: tyreSetsData }] = await Promise.all([
     supabase
       .from("vehicles")
       .select("*")
       .eq("id", vehicleId)
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .maybeSingle(),
-    supabase.from("customers").select("*").eq("user_id", user.id).order("full_name"),
+    supabase.from("customers").select("*").eq("user_id", tenantId).order("full_name"),
     supabase
       .from("work_orders")
       .select("id, order_number, status, updated_at, total_price, title")
       .eq("vehicle_id", vehicleId)
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("updated_at", { ascending: false }),
     supabase
       .from("tyre_sets")
       .select("*")
       .eq("vehicle_id", vehicleId)
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("stored_at", { ascending: false }),
   ]);
 

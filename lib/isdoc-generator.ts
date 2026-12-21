@@ -18,6 +18,7 @@ export type IsdocInvoiceInput = {
     address: string | null;
     ico: string | null;
     dic: string | null;
+    registryNote?: string | null;
     bankAccount: string | null;
     email: string | null;
     phone: string | null;
@@ -231,6 +232,13 @@ export function generateIsdocXml(input: IsdocInvoiceInput): string {
         <CompanyID>${escapeXml(input.supplier.dic)}</CompanyID>
         <TaxScheme>VAT</TaxScheme>
       </PartyTaxScheme>`
+          : ""
+      }
+      ${
+        input.supplier.registryNote?.trim()
+          ? `<RegisterIdentification>
+        <Preformatted>${escapeXml(input.supplier.registryNote.trim())}</Preformatted>
+      </RegisterIdentification>`
           : ""
       }
       <Contact>

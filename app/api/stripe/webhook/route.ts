@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
+import { SMS_FEATURE_ENABLED } from "@/lib/feature-flags";
 import {
   getMonthlySmsGrantForPlan,
   resolvePlanFromStripePriceId,
@@ -184,7 +185,12 @@ export async function POST(request: Request) {
             .eq("id", userId);
         }
 
-        if (userId && session.metadata?.purchase_type === "sms_pack") {
+        if (
+          SMS_FEATURE_ENABLED &&
+          userId &&
+          session.metadata?.purchase_type === "sms_pack" &&
+          session.payment_status === "paid"
+        ) {
           const credits = Number(session.metadata.sms_credits ?? 0);
           if (Number.isFinite(credits) && credits > 0) {
             await grantSmsCredits(
@@ -209,7 +215,14 @@ export async function POST(request: Request) {
       }
 
       case "invoice.paid": {
+        if (!SMS_FEATURE_ENABLED) break;
         const invoice = event.data.object as Stripe.Invoice;
+        const isPaidSubscriptionInvoice =
+          (invoice.amount_paid ?? 0) > 0 &&
+          (invoice.billing_reason === "subscription_create" ||
+            invoice.billing_reason === "subscription_cycle");
+        if (!isPaidSubscriptionInvoice) break;
+
         const customerId =
           typeof invoice.customer === "string" ? invoice.customer : invoice.customer?.id ?? null;
         const userId = await resolveUserId(admin, null, customerId);
@@ -217,12 +230,13 @@ export async function POST(request: Request) {
 
         const { data: profileData } = await admin
           .from("profiles")
-          .select("plan")
+          .select("plan, billing_interval")
           .eq("id", userId)
           .maybeSingle();
 
-        const plan = (profileData as { plan?: string | null } | null)?.plan;
-        const grantCredits = getMonthlySmsGrantForPlan(plan);
+        const typedProfile = profileData as { plan?: string | null; billing_interval?: string | null } | null;
+        const baseGrant = getMonthlySmsGrantForPlan(typedProfile?.plan);
+        const grantCredits = typedProfile?.billing_interval === "yearly" ? baseGrant * 12 : baseGrant;
         if (grantCredits > 0 && invoice.id) {
           await grantSmsCredits(
             admin,
@@ -230,7 +244,7 @@ export async function POST(request: Request) {
             grantCredits,
             "plan_grant",
             invoice.id,
-            `Měsíční příděl ${grantCredits} SMS kreditů v rámci tarifu`
+            `Příděl ${grantCredits} SMS kreditů v rámci tarifu`
           );
         }
         break;
@@ -256,6 +270,16 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ received: true });
   } catch (error) {
+    // Remove idempotency lock on failure so Stripe can safely retry
+    await (admin as unknown as {
+      from: (table: string) => {
+        delete: () => { eq: (c: string, v: string) => Promise<unknown> };
+      };
+    })
+      .from("stripe_webhook_events")
+      .delete()
+      .eq("event_id", event.id);
+
     const message = error instanceof Error ? error.message : "Zpracování webhooku selhalo.";
     return NextResponse.json({ error: message }, { status: 500 });
   }

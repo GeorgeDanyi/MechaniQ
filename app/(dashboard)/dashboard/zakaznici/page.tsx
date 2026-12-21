@@ -5,6 +5,7 @@ import { CustomersPageContent, type CustomerListRow } from "@/components/custome
 import { DataLoadError } from "@/components/ui/data-load-error";
 import { PageLoadingFallback } from "@/components/ui/page-loading-fallback";
 import type { Database, TableRow } from "@/lib/database.types";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 type Customer = TableRow<"customers">;
 type Vehicle = TableRow<"vehicles">;
@@ -32,17 +33,20 @@ async function ZakazniciPageData() {
     return null;
   }
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  const tenantId = access.tenantUserId;
+
   const [{ data: customers, error: customersError }, { data: vehicles, error: vehiclesError }, { data: orders, error: ordersError }] = await Promise.all([
     supabase
       .from("customers")
       .select("*")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("created_at", { ascending: false }),
-    supabase.from("vehicles").select("id, customer_id").eq("user_id", user.id),
+    supabase.from("vehicles").select("id, customer_id").eq("user_id", tenantId),
     supabase
       .from("work_orders")
       .select("id, customer_id, order_number, created_at, updated_at")
-      .eq("user_id", user.id),
+      .eq("user_id", tenantId),
   ]);
 
   if (customersError || vehiclesError || ordersError) {

@@ -5,6 +5,7 @@ import { createServerActionClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
 import type { Database } from "@/lib/database.types";
 import type { TyreRimType, TyreSeason, TyreSetStatus } from "@/lib/inventory-types";
+import { assertWorkshopWriteAccess } from "@/lib/workshop-access";
 
 type ActionResult<T = undefined> = {
   success: boolean;
@@ -21,7 +22,11 @@ async function getAuth() {
   if (error || !user) {
     return { supabase, userId: null as string | null, error: "Uživatel není přihlášen." };
   }
-  return { supabase, userId: user.id, error: null as string | null };
+  const check = await assertWorkshopWriteAccess(supabase, user.id);
+  if (!check.allowed) {
+    return { supabase, userId: null as string | null, error: check.error };
+  }
+  return { supabase, userId: check.access.tenantUserId, error: null as string | null };
 }
 
 function toNullableTread(val: number | string | null | undefined): number | null {
@@ -193,6 +198,32 @@ export async function updateTyreSetStatus(
 ): Promise<ActionResult> {
   const { supabase, userId, error: authError } = await getAuth();
   if (!userId) return { success: false, error: authError ?? "Uživatel není přihlášen." };
+
+  if (status === "stored") {
+    const { data: currentSet } = await supabase
+      .from("tyre_sets")
+      .select("storage_location")
+      .eq("id", id)
+      .eq("user_id", userId)
+      .maybeSingle();
+    const location = (currentSet as { storage_location?: string | null } | null)?.storage_location?.trim();
+    if (location) {
+      const { data: conflicting } = await supabase
+        .from("tyre_sets")
+        .select("id")
+        .eq("user_id", userId)
+        .eq("status", "stored")
+        .neq("id", id)
+        .ilike("storage_location", location)
+        .limit(1);
+      if (conflicting && conflicting.length > 0) {
+        return {
+          success: false,
+          error: `Pozice "${location}" je již obsazena jinou uskladněnou sadou. Změňte pozici v úpravě sady.`,
+        };
+      }
+    }
+  }
 
   const nowIso = new Date().toISOString();
   const { error } = await supabase

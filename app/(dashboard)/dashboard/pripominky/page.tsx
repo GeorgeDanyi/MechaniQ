@@ -5,6 +5,7 @@ import { RemindersPageContent } from "@/components/reminders/reminders-page-cont
 import { PageLoadingFallback } from "@/components/ui/page-loading-fallback";
 import type { Database } from "@/lib/database.types";
 import { buildRemindersForUser } from "@/lib/reminders-engine";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 export const dynamic = "force-dynamic";
 
@@ -28,9 +29,11 @@ async function PripominkyPageData({ initialTab }: { initialTab?: string }) {
 
   if (!user) return null;
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+
   const overview = await buildRemindersForUser(
     supabase as unknown as Parameters<typeof buildRemindersForUser>[0],
-    user.id
+    access.tenantUserId
   );
 
   return <RemindersPageContent overview={overview} initialTab={initialTab} />;

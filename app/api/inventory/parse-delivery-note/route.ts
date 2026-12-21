@@ -2,6 +2,8 @@ import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import type { Database } from "@/lib/database.types";
+import { assertSameOrigin, checkRateLimit } from "@/lib/rate-limit";
+import { assertWorkshopWriteAccess } from "@/lib/workshop-access";
 
 export type ParsedDeliveryNoteItem = {
   sku: string;
@@ -28,10 +30,18 @@ function normalizeUnit(raw: string | null | undefined): string {
 }
 
 function parseNumberCs(raw: string): number {
-  const cleaned = raw
+  let cleaned = raw
+    .replace(/\u00A0/g, "")
     .replace(/\s+/g, "")
-    .replace(/Kč|CZK|,-/gi, "")
-    .replace(",", ".");
+    .replace(/Kč|CZK|,-/gi, "");
+  // Handle Czech/EU thousand dots when comma is decimal separator (e.g. "1.250,50" -> "1250.50")
+  if (cleaned.includes(",") && cleaned.includes(".")) {
+    cleaned = cleaned.replace(/\./g, "").replace(",", ".");
+  } else if (cleaned.includes(",")) {
+    cleaned = cleaned.replace(",", ".");
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(cleaned)) {
+    cleaned = cleaned.replace(/\./g, "");
+  }
   const value = Number(cleaned);
   return Number.isFinite(value) ? value : 0;
 }
@@ -102,15 +112,19 @@ function parseDeterministicCzechText(
 
     // Regex fallback for Czech delivery note lines:
     // e.g. "BO 0451103314  Olejový filtr Bosch   2 ks   189,00 Kč"
+    // or   "BO 0451103314  Olejový filtr Bosch   2 ks   189,00   378,00 Kč" (unit price first, total second)
     const match = line.match(
-      /^(?:([A-Z0-9._/-]{3,24})\s+)?(.+?)\s+(\d+(?:[.,]\d+)?)\s*(ks|l|sada|set|bal|m)\b.*?(\d[\d\s]*(?:[.,]\d{1,2})?)\s*(?:Kč|CZK|,-)?$/i
+      /^(?:([A-Z0-9._/-]{3,24})\s+)?(.+?)\s+(\d+(?:[.,]\d+)?)\s*(ks|l|sada|set|bal|m)\b\s+(.+)$/i
     );
     if (match) {
       const sku = (match[1] ?? "").trim();
       const name = (match[2] ?? "").trim();
       const quantity = parseNumberCs(match[3]) || 1;
       const unit = normalizeUnit(match[4]);
-      const purchase = parseNumberCs(match[5]);
+      const priceChunk = match[5] ?? "";
+      const priceMatches = priceChunk.match(/\d[\d\s.]*(?:[.,]\d{1,2})?/g) ?? [];
+      const firstPrice = priceMatches[0] ? parseNumberCs(priceMatches[0]) : 0;
+      const purchase = firstPrice;
       if (name.length >= 2 && purchase > 0) {
         items.push({
           sku,
@@ -157,12 +171,13 @@ async function parseWithGemini(params: {
   }
 
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
-      params.apiKey
-    )}`,
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": params.apiKey,
+      },
       body: JSON.stringify({
         contents: [{ role: "user", parts }],
         generationConfig: {
@@ -214,6 +229,11 @@ async function parseWithGemini(params: {
 }
 
 export async function POST(request: Request) {
+  const originCheck = assertSameOrigin(request);
+  if (!originCheck.ok) {
+    return NextResponse.json({ error: originCheck.error }, { status: 403 });
+  }
+
   const supabase = createRouteHandlerClient<Database>({ cookies });
   const {
     data: { user },
@@ -222,6 +242,19 @@ export async function POST(request: Request) {
 
   if (authError || !user) {
     return NextResponse.json({ error: "Uživatel není přihlášen." }, { status: 401 });
+  }
+
+  const writeCheck = await assertWorkshopWriteAccess(supabase, user.id);
+  if (!writeCheck.allowed) {
+    return NextResponse.json({ error: writeCheck.error }, { status: 403 });
+  }
+
+  const rl = checkRateLimit(`parse-delivery-note:${writeCheck.access.tenantUserId}`, 20, 10 * 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Překročen limit zpracování dodacích listů. Zkuste to za několik minut." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
   }
 
   const formData = await request.formData();
@@ -243,11 +276,18 @@ export async function POST(request: Request) {
     if (file.size > MAX_FILE_BYTES) {
       return NextResponse.json({ error: "Soubor je příliš velký (maximum je 10 MB)." }, { status: 400 });
     }
+    const lowerName = file.name.toLowerCase();
+    const isTextOrCsv =
+      file.type === "text/plain" ||
+      file.type === "text/csv" ||
+      file.type === "application/csv" ||
+      file.type === "application/vnd.ms-excel" ||
+      lowerName.endsWith(".csv") ||
+      lowerName.endsWith(".txt");
     const allowedMime =
       file.type === "application/pdf" ||
       file.type.startsWith("image/") ||
-      file.type === "text/plain" ||
-      file.type === "text/csv";
+      isTextOrCsv;
     if (!allowedMime) {
       return NextResponse.json(
         { error: "Podporované formáty jsou PDF, JPG/PNG obrázek, CSV nebo TXT." },
@@ -255,7 +295,7 @@ export async function POST(request: Request) {
       );
     }
 
-    if (file.type === "text/plain" || file.type === "text/csv") {
+    if (isTextOrCsv) {
       const textContent = await file.text();
       const parsed = parseDeterministicCzechText(textContent, marginPct);
       return NextResponse.json({

@@ -18,5 +18,13 @@ export default async function DashboardLayout({ children }: { children: ReactNod
 
   const access = await getWorkshopAccessForUser(supabase, user.id);
 
-  return <DashboardShell workshopRole={access.role}>{children}</DashboardShell>;
+  return (
+    <DashboardShell
+      workshopRole={access.role}
+      tenantUserId={access.tenantUserId}
+      subscriptionBanner={access.banner}
+    >
+      {children}
+    </DashboardShell>
+  );
 }

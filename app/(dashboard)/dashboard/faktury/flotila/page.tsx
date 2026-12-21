@@ -21,6 +21,7 @@ export default async function FleetBatchInvoicingPage() {
   if (!access.canAccessFinance) {
     redirect("/dashboard");
   }
+  const tenantId = access.tenantUserId;
 
   const [
     { data: customersData },
@@ -32,18 +33,18 @@ export default async function FleetBatchInvoicingPage() {
     supabase
       .from("customers")
       .select("id, full_name, customer_type, ico, dic")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("full_name", { ascending: true }),
     supabase
       .from("work_orders")
       .select("id, customer_id, order_number, title, status, total_price, updated_at, vehicle:vehicles(license_plate, make, model)")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .in("status", ["done", "dokonceno", "delivered"])
       .order("updated_at", { ascending: false }),
     supabase
       .from("invoices")
       .select("work_order_id")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .not("work_order_id", "is", null),
     (supabase as unknown as {
       from: (table: string) => {
@@ -54,11 +55,11 @@ export default async function FleetBatchInvoicingPage() {
     })
       .from("invoice_work_orders")
       .select("work_order_id")
-      .eq("user_id", user.id),
+      .eq("user_id", tenantId),
     supabase
       .from("business_settings")
       .select("is_vat_payer, default_vat_rate")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .maybeSingle(),
   ]);
 

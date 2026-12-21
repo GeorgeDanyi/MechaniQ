@@ -59,7 +59,7 @@ async function FakturyPageData({
     .select(
       "id, invoice_number, issue_date, due_date, status, total, customer_id, work_order_id, customer:customers(full_name), work_order:work_orders(order_number)"
     )
-    .eq("user_id", user.id)
+    .eq("user_id", access.tenantUserId)
     .order("issue_date", { ascending: false });
 
   if (invoicesError) {

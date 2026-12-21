@@ -10,6 +10,7 @@ import {
   type OnboardingStep,
 } from "@/components/dashboard/onboarding-checklist";
 import type { Database } from "@/lib/database.types";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 type DashboardWorkOrderItem = DashboardWorkOrderItemBase & {
   pause_note: string | null;
@@ -101,6 +102,9 @@ export default async function DashboardPage() {
     );
   }
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  const tenantId = access.tenantUserId;
+
   const activeStatusesRaw: RawStatus[] = [
     "received",
     "ceka_na_prijem",
@@ -126,7 +130,7 @@ export default async function DashboardPage() {
     const attempt = await supabase
       .from("work_orders")
       .select(selectExpr)
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .in("status", activeStatusesRaw)
       .order("created_at", { ascending: false });
     if (!attempt.error) {
@@ -147,7 +151,7 @@ export default async function DashboardPage() {
   const { count: monthlyOrderCount } = await supabase
     .from("work_orders")
     .select("*", { count: "exact", head: true })
-    .eq("user_id", user.id)
+    .eq("user_id", tenantId)
     .gte("created_at", startOfMonth);
 
   const monthlyCount = monthlyOrderCount ?? 0;
@@ -157,7 +161,7 @@ export default async function DashboardPage() {
     const attempt = await supabase
       .from("work_orders")
       .select(selectExpr)
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .in("status", ["done", "dokonceno"])
       .order("updated_at", { ascending: false });
     if (!attempt.error) {
@@ -216,7 +220,7 @@ export default async function DashboardPage() {
     const { data: logsData, error: logsError } = await supabase
       .from("work_order_status_logs")
       .select("work_order_id, to_status, created_at")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .in("work_order_id", workOrderIds)
       .order("created_at", { ascending: false });
 
@@ -323,41 +327,45 @@ export default async function DashboardPage() {
     supabase
       .from("vehicles")
       .select("stk_due_date, oil_change_date, oil_change_km, mileage")
-      .eq("user_id", user.id),
+      .eq("user_id", tenantId),
     supabase
       .from("work_orders")
       .select("id", { count: "exact", head: true })
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .eq("approval_status", "pending_approval")
       .neq("status", "zruseno"),
-    supabase
-      .from("invoices")
-      .select("id", { count: "exact", head: true })
-      .eq("user_id", user.id)
-      .neq("status", "paid")
-      .lt("due_date", todayIso),
+    access.canAccessFinance
+      ? supabase
+          .from("invoices")
+          .select("id", { count: "exact", head: true })
+          .eq("user_id", tenantId)
+          .neq("status", "paid")
+          .lt("due_date", todayIso)
+      : Promise.resolve({ count: 0 }),
     supabase
       .from("profiles")
       .select("onboarding_dismissed")
-      .eq("id", user.id)
+      .eq("id", tenantId)
       .maybeSingle(),
     supabase
       .from("business_settings")
       .select("company_name, ico, bank_account")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .maybeSingle(),
     supabase
       .from("customers")
       .select("id", { count: "exact", head: true })
-      .eq("user_id", user.id),
+      .eq("user_id", tenantId),
     supabase
       .from("work_orders")
       .select("id", { count: "exact", head: true })
-      .eq("user_id", user.id),
-    supabase
-      .from("invoices")
-      .select("id", { count: "exact", head: true })
-      .eq("user_id", user.id),
+      .eq("user_id", tenantId),
+    access.canAccessFinance
+      ? supabase
+          .from("invoices")
+          .select("id", { count: "exact", head: true })
+          .eq("user_id", tenantId)
+      : Promise.resolve({ count: 0 }),
   ]);
 
   const onboardingDismissed = Boolean(
@@ -440,7 +448,7 @@ export default async function DashboardPage() {
 
   return (
     <section className="space-y-6">
-      {!onboardingDismissed ? <OnboardingChecklist steps={onboardingSteps} /> : null}
+      {!onboardingDismissed && access.canManageTeam ? <OnboardingChecklist steps={onboardingSteps} /> : null}
       <DashboardKpiFilters
         receivedOrders={receivedOrders}
         inProgressOrders={inProgressOrders}

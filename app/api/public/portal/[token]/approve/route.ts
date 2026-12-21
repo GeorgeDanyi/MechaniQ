@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 export const runtime = "nodejs";
@@ -18,6 +19,14 @@ export async function POST(
   const token = String(params.token ?? "").trim();
   if (!/^[a-f0-9]{16,64}$/i.test(token)) {
     return NextResponse.json({ success: false, error: "Neplatný odkaz zakázky." }, { status: 400 });
+  }
+
+  const rl = checkRateLimit(`portal-approve:${token}:${getClientIp(request)}`, 10, 10 * 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { success: false, error: "Příliš mnoho pokusů. Zkuste to prosím za chvíli." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
   }
 
   let body: ApprovePayload;
@@ -68,10 +77,16 @@ export async function POST(
     );
   }
 
-  // Prevent replay spam once customer has already submitted a decision (workshop can re-request approval to reopen)
-  if (order.approval_status === "approved" || order.approval_status === "rejected") {
+  // Only allow submitting a decision when the workshop has actively requested approval
+  if (order.approval_status !== "pending_approval") {
     return NextResponse.json(
-      { success: false, error: "Rozhodnutí k této zakázce již bylo odesláno." },
+      {
+        success: false,
+        error:
+          order.approval_status === "approved" || order.approval_status === "rejected"
+            ? "Rozhodnutí k této zakázce již bylo odesláno."
+            : "Tato zakázka momentálně nečeká na schválení zákazníkem.",
+      },
       { status: 409 }
     );
   }
@@ -123,13 +138,23 @@ export async function POST(
     updatePayload.status = "in_progress";
   }
 
-  const { error: updateError } = await admin
+  // Atomic conditional UPDATE prevents double-submit race conditions
+  const { data: updatedOrder, error: updateError } = await admin
     .from("work_orders")
     .update(updatePayload as never)
-    .eq("id", order.id);
+    .eq("id", order.id)
+    .eq("approval_status", "pending_approval")
+    .select("id")
+    .maybeSingle();
 
   if (updateError) {
     return NextResponse.json({ success: false, error: "Rozhodnutí se nepodařilo uložit." }, { status: 500 });
+  }
+  if (!updatedOrder) {
+    return NextResponse.json(
+      { success: false, error: "Rozhodnutí k této zakázce již bylo mezitím odesláno." },
+      { status: 409 }
+    );
   }
 
   if (transitionedToInProgress) {

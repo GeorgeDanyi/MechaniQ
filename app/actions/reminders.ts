@@ -13,6 +13,8 @@ import {
   type ReminderType,
 } from "@/lib/reminders-engine";
 import { sendSMS } from "@/lib/sms";
+import { SMS_FEATURE_ENABLED } from "@/lib/feature-flags";
+import { assertWorkshopWriteAccess, type WorkshopPermission } from "@/lib/workshop-access";
 
 type ActionResult<T = undefined> = {
   success: boolean;
@@ -20,7 +22,7 @@ type ActionResult<T = undefined> = {
   data?: T;
 };
 
-async function getAuth() {
+async function getAuth(requiredPermission?: WorkshopPermission) {
   const supabase = createServerActionClient<Database>({ cookies });
   const {
     data: { user },
@@ -29,7 +31,11 @@ async function getAuth() {
   if (error || !user) {
     return { supabase, userId: null as string | null, error: "Uživatel není přihlášen." };
   }
-  return { supabase, userId: user.id, error: null as string | null };
+  const check = await assertWorkshopWriteAccess(supabase, user.id, requiredPermission);
+  if (!check.allowed) {
+    return { supabase, userId: null as string | null, error: check.error };
+  }
+  return { supabase, userId: check.access.tenantUserId, error: null as string | null };
 }
 
 function getReminderLogTable(supabase: ReturnType<typeof createServerActionClient<Database>>) {
@@ -52,7 +58,7 @@ const REMINDER_SUBJECTS: Record<ReminderType, string> = {
 };
 
 export async function saveAutopilotSettings(settings: AutopilotSettings): Promise<ActionResult> {
-  const { supabase, userId, error: authError } = await getAuth();
+  const { supabase, userId, error: authError } = await getAuth("canManageTeam");
   if (!userId) return { success: false, error: authError ?? "Uživatel není přihlášen." };
 
   const reviewUrl = settings.google_review_url.trim();
@@ -159,14 +165,30 @@ export async function dispatchReminder(input: {
     const safeServiceName = escapeHtml(dbServiceName);
     const safeMessageHtml = escapeHtml(message).replace(/\n/g, "<br/>");
     const appOrigin = (process.env.NEXT_PUBLIC_APP_URL || "https://mechaniq.cz").replace(/\/+$/, "");
-    const unsubscribeHtml =
+    const unsubscribePageUrl =
       !isTransactional && dbCustomer?.opt_out_token
-        ? ` · <a href="${escapeHtml(`${appOrigin}/odhlasit/${encodeURIComponent(dbCustomer.opt_out_token)}`)}" style="color: #64748b; text-decoration: underline;">Odhlásit připomínky</a>`
-        : "";
+        ? `${appOrigin}/odhlasit/${encodeURIComponent(dbCustomer.opt_out_token)}`
+        : null;
+    const unsubscribePostUrl =
+      !isTransactional && dbCustomer?.opt_out_token
+        ? `${appOrigin}/api/public/unsubscribe/${encodeURIComponent(dbCustomer.opt_out_token)}`
+        : null;
+    const unsubscribeHtml = unsubscribePageUrl
+      ? ` · <a href="${escapeHtml(unsubscribePageUrl)}" style="color: #64748b; text-decoration: underline;">Odhlásit připomínky</a>`
+      : "";
     const resend = new Resend(apiKey);
+    const fromEmail = process.env.RESEND_FROM_EMAIL?.trim() || "notifikace@mechaniq.cz";
     const { error: mailError } = await resend.emails.send({
-      from: `${dbServiceName} <notifikace@mechaniq.cz>`,
+      from: `${dbServiceName} <${fromEmail}>`,
       ...(replyToEmail ? { replyTo: replyToEmail } : {}),
+      ...(unsubscribePostUrl
+        ? {
+            headers: {
+              "List-Unsubscribe": `<${unsubscribePostUrl}>`,
+              "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+            },
+          }
+        : {}),
       to: verifiedEmail,
       subject: `${REMINDER_SUBJECTS[candidate.type]} – ${dbServiceName}`,
       html: `
@@ -198,6 +220,9 @@ export async function dispatchReminder(input: {
       return { success: false, error: `E-mail se nepodařilo odeslat: ${mailError.message}` };
     }
   } else if (channel === "sms") {
+    if (!SMS_FEATURE_ENABLED) {
+      return { success: false, error: "SMS modul je dočasně pozastaven. Použijte E-mail nebo WhatsApp." };
+    }
     if (!verifiedPhone) {
       return { success: false, error: "Zákazník nemá vyplněný telefon." };
     }
@@ -271,7 +296,7 @@ export async function runAutopilotForCurrentUser(): Promise<
   for (const candidate of activeReminders) {
     const enabled =
       (candidate.category === "stk" && settings.autopilot_stk_enabled) ||
-      (candidate.type === "oil_change" && settings.autopilot_oil_enabled) ||
+      ((candidate.type === "oil_change" || candidate.type === "tyre_change") && settings.autopilot_oil_enabled) ||
       (candidate.category === "appointment" && settings.autopilot_appointment_enabled) ||
       (candidate.category === "review" && settings.autopilot_review_enabled);
 
@@ -281,9 +306,11 @@ export async function runAutopilotForCurrentUser(): Promise<
     }
 
     const channels: Array<"email" | "sms"> =
-      settings.autopilot_channel === "both"
-        ? ["email", "sms"]
-        : [settings.autopilot_channel];
+      !SMS_FEATURE_ENABLED
+        ? ["email"]
+        : settings.autopilot_channel === "both"
+          ? ["email", "sms"]
+          : [settings.autopilot_channel];
 
     let deliveredAny = false;
     for (const ch of channels) {

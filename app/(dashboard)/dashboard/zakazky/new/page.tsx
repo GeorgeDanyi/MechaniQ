@@ -2,6 +2,7 @@ import { createServerComponentClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
 import { NewWorkOrderContent } from "@/components/work-orders/new-work-order-content";
 import type { Database } from "@/lib/database.types";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 export default async function NewWorkOrderPage() {
   const supabase = createServerComponentClient<Database>({ cookies });
@@ -11,17 +12,20 @@ export default async function NewWorkOrderPage() {
 
   if (!user) return null;
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  const tenantId = access.tenantUserId;
+
   const [{ data: customersData }, { data: vehiclesData }, { data: priceListData }] = await Promise.all([
-    supabase.from("customers").select("id, full_name, phone, email").eq("user_id", user.id).order("full_name"),
+    supabase.from("customers").select("id, full_name, phone, email").eq("user_id", tenantId).order("full_name"),
     supabase
       .from("vehicles")
       .select("id, customer_id, license_plate, make, model, year")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("created_at", { ascending: false }),
     supabase
       .from("price_list_items")
       .select("id, name, item_type, default_price")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("name", { ascending: true }),
   ]);
 

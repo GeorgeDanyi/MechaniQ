@@ -12,7 +12,8 @@ type AcceptInviteCardProps = {
   token: string;
   workshopName: string;
   roleLabel: string;
-  invitedEmail: string;
+  displayEmail: string;
+  isEmailMatch: boolean;
   isLoggedIn: boolean;
   loggedInEmail: string | null;
 };
@@ -21,13 +22,16 @@ export function AcceptInviteCard({
   token,
   workshopName,
   roleLabel,
-  invitedEmail,
+  displayEmail,
+  isEmailMatch,
   isLoggedIn,
   loggedInEmail,
 }: AcceptInviteCardProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [accepted, setAccepted] = useState(false);
+
+  const nextUrl = encodeURIComponent(`/pozvanka/${token}`);
 
   const handleAccept = () => {
     startTransition(async () => {
@@ -55,22 +59,22 @@ export function AcceptInviteCard({
       </h1>
       <p className="mt-2 text-center text-sm text-slate-600">
         Role: <span className="font-semibold text-slate-900">{roleLabel}</span> · E-mail:{" "}
-        <span className="font-medium text-slate-800">{invitedEmail}</span>
+        <span className="font-medium text-slate-800">{displayEmail}</span>
       </p>
 
       {accepted ? (
         <p className="mt-6 text-center text-sm text-emerald-700">Přesměrovávám do aplikace...</p>
       ) : isLoggedIn ? (
         <div className="mt-6 space-y-3">
-          {loggedInEmail && loggedInEmail.toLowerCase() !== invitedEmail.toLowerCase() ? (
+          {!isEmailMatch ? (
             <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              Jste přihlášen jako <strong>{loggedInEmail}</strong>, ale pozvánka je určena pro{" "}
-              <strong>{invitedEmail}</strong>. Odhlaste se a přihlaste se správným účtem.
+              Jste přihlášen jako <strong>{loggedInEmail ?? "jiný účet"}</strong>, ale pozvánka je
+              určena pro <strong>{displayEmail}</strong>. Odhlaste se a přihlaste se správným účtem.
             </p>
           ) : null}
           <Button
             type="button"
-            disabled={isPending}
+            disabled={isPending || !isEmailMatch}
             onClick={handleAccept}
             className="h-10 w-full bg-brand-600 text-white hover:bg-brand-700"
           >
@@ -80,15 +84,15 @@ export function AcceptInviteCard({
       ) : (
         <div className="mt-6 space-y-3">
           <p className="text-center text-xs text-slate-500">
-            Pro přijetí pozvánky se nejprve přihlaste nebo si vytvořte účet na e-mail{" "}
-            <strong>{invitedEmail}</strong> a poté se vraťte na tento odkaz.
+            Pro přijetí pozvánky se přihlaste nebo si vytvořte účet na e-mail{" "}
+            <strong>{displayEmail}</strong>. Po přihlášení se automaticky vrátíte sem.
           </p>
           <div className="grid grid-cols-2 gap-2">
             <Button asChild variant="outline">
-              <Link href="/login">Přihlásit se</Link>
+              <Link href={`/login?next=${nextUrl}`}>Přihlásit se</Link>
             </Button>
             <Button asChild className="bg-brand-600 text-white hover:bg-brand-700">
-              <Link href="/register">Vytvořit účet</Link>
+              <Link href={`/register?next=${nextUrl}`}>Vytvořit účet</Link>
             </Button>
           </div>
         </div>

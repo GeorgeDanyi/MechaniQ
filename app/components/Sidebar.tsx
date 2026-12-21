@@ -86,10 +86,14 @@ export function Sidebar({
       ...section,
       items: section.items.filter((item) => {
         if (workshopRole === "mechanic") {
-          return item.href !== "/dashboard/faktury" && item.href !== "/dashboard/statistiky";
+          return (
+            item.href !== "/dashboard/faktury" &&
+            item.href !== "/dashboard/statistiky" &&
+            item.href !== "/dashboard/nastaveni"
+          );
         }
         if (workshopRole === "advisor") {
-          return item.href !== "/dashboard/statistiky";
+          return item.href !== "/dashboard/statistiky" && item.href !== "/dashboard/nastaveni";
         }
         return true;
       }),

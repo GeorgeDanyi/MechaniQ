@@ -14,6 +14,7 @@ type BillingSettingsFormData = {
   is_vat_payer: boolean;
   default_due_days: number;
   bank_account: string;
+  registry_note: string;
   invoice_footer: string;
   logo_data_url: string;
 };
@@ -123,6 +124,20 @@ export function BillingSettingsForm({ initialValues }: { initialValues: BillingS
               defaultValue={initialValues.bank_account}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
+          </div>
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-sm font-medium text-slate-700">
+              Zápis v rejstříku (§ 435 občanského zákoníku)
+            </label>
+            <input
+              name="registry_note"
+              defaultValue={initialValues.registry_note}
+              placeholder="např. Společnost zapsaná v OR u Městského soudu v Praze, oddíl C, vložka 123456 (nebo Fyzická osoba zapsaná v ŽR)"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            <p className="mt-1 text-xs text-ink-secondary">
+              Povinný údaj na fakturách, přejímacích protokolech a online objednávkové stránce.
+            </p>
           </div>
         </div>
 

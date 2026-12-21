@@ -1,7 +1,12 @@
 import { createServerComponentClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
-import { CalendarPageContent, type CalendarAppointment } from "@/components/calendar/calendar-page-content";
+import {
+  CalendarPageContent,
+  type CalendarAppointment,
+  type PendingBookingRequestItem,
+} from "@/components/calendar/calendar-page-content";
 import type { Database } from "@/lib/database.types";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 function getSingle<T>(value: T | T[] | null) {
   if (!value) return null;
@@ -33,6 +38,9 @@ export default async function KalendarPage({
 
   if (!user) return null;
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  const tenantId = access.tenantUserId;
+
   const [
     { data: appointmentsData },
     { data: workOrdersCalendarData },
@@ -42,6 +50,7 @@ export default async function KalendarPage({
     { data: profileData },
     { data: mechanicsData },
     { data: workingHoursData },
+    { data: pendingBookingsData },
   ] =
     await Promise.all([
       supabase
@@ -49,7 +58,7 @@ export default async function KalendarPage({
         .select(
           "id, appointment_type, title, start_time, end_time, notes, customer_id, vehicle_id, work_order_id, assigned_to, customer:customers(full_name, phone), vehicle:vehicles(license_plate, make, model), work_order:work_orders(order_number, title)"
         )
-        .eq("user_id", user.id)
+        .eq("user_id", tenantId)
         .order("start_time", { ascending: true }),
       supabase
         .from("work_orders")
@@ -67,30 +76,48 @@ export default async function KalendarPage({
           customer:customers(full_name, phone),
           vehicle:vehicles(license_plate, make, model)
         `)
-        .eq("user_id", user.id)
+        .eq("user_id", tenantId)
         .order("estimated_completion", { ascending: true }),
       supabase
         .from("customers")
         .select("id, full_name")
-        .eq("user_id", user.id)
+        .eq("user_id", tenantId)
         .order("full_name"),
       supabase
         .from("vehicles")
         .select("id, customer_id, license_plate, make, model")
-        .eq("user_id", user.id)
+        .eq("user_id", tenantId)
         .order("license_plate"),
       supabase
         .from("work_orders")
         .select("id, customer_id, order_number, title")
-        .eq("user_id", user.id)
+        .eq("user_id", tenantId)
         .order("updated_at", { ascending: false }),
-      supabase.from("profiles").select("business_name, full_name").eq("id", user.id).maybeSingle(),
-      supabase.from("mechanics").select("id, name, is_me").eq("user_id", user.id).order("name"),
+      supabase.from("profiles").select("business_name, full_name").eq("id", tenantId).maybeSingle(),
+      supabase.from("mechanics").select("id, name, is_me").eq("user_id", tenantId).order("name"),
       supabase
         .from("working_hours")
         .select("weekday, is_closed, opens_at, closes_at")
-        .eq("user_id", user.id)
+        .eq("user_id", tenantId)
         .order("weekday", { ascending: true }),
+      (supabase as unknown as {
+        from: (table: string) => {
+          select: (q: string) => {
+            eq: (c: string, v: string) => {
+              eq: (c: string, v: string) => {
+                order: (c: string, o: { ascending: boolean }) => Promise<{ data: PendingBookingRequestItem[] | null }>;
+              };
+            };
+          };
+        };
+      })
+        .from("booking_requests")
+        .select(
+          "id, customer_name, customer_phone, customer_email, license_plate, vehicle_info, service_type, preferred_date, preferred_time, note, created_at"
+        )
+        .eq("user_id", tenantId)
+        .eq("status", "new")
+        .order("created_at", { ascending: false }),
     ]);
 
   const calendarWorkOrdersRaw = (workOrdersCalendarData ?? []) as Array<Record<string, unknown>>;
@@ -155,7 +182,7 @@ export default async function KalendarPage({
       .from("work_orders")
       .select("id, customer_id, vehicle_id, order_number, title, customer:customers(full_name), vehicle:vehicles(license_plate, make, model)")
       .eq("id", rescheduleOrderId)
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .maybeSingle();
 
     if (ro) {
@@ -305,6 +332,7 @@ export default async function KalendarPage({
         closes_at: row.closes_at,
       }))}
       rescheduleOrder={rescheduleOrder}
+      pendingBookings={(pendingBookingsData ?? []) as PendingBookingRequestItem[]}
     />
   );
 }

@@ -50,6 +50,7 @@ type WorkOrdersPageContentProps = {
 
 type OrderTab =
   | "all"
+  | "pending_approval"
   | "received"
   | "diagnosis"
   | "in_progress"
@@ -74,6 +75,7 @@ type SortDirection = "asc" | "desc";
 
 const filterTabs: Array<{ key: OrderTab; label: string }> = [
   { key: "all", label: "Všechny" },
+  { key: "pending_approval", label: "Čeká na schválení" },
   { key: "received", label: "Čekající na příjem" },
   { key: "diagnosis", label: "Diagnostika" },
   { key: "in_progress", label: "Probíhá" },
@@ -149,14 +151,17 @@ export function WorkOrdersPageContent({
     const term = searchTerm.trim().toLowerCase();
     const plateTerm = term.replace(/\s/g, "");
     return orders.filter((order) => {
+      if (statusFilter === "pending_approval" && (order.approval_status !== "pending_approval" || order.status === "zruseno")) return false;
       if (statusFilter === "received" && order.status !== "received") return false;
+      if (statusFilter === "diagnosis" && order.status !== "diagnosis") return false;
+      if (statusFilter === "waiting_customer" && order.status !== "waiting_customer") return false;
       if (statusFilter === "done" && order.status !== "done") return false;
       if (statusFilter === "delivered" && order.status !== "delivered") return false;
       if (statusFilter === "waiting_parts" && order.status !== "waiting_parts") return false;
       if (statusFilter === "odlozeno" && order.status !== "odlozeno") return false;
       if (statusFilter === "pozastaveno" && order.status !== "pozastaveno") return false;
       if (statusFilter === "zruseno" && order.status !== "zruseno") return false;
-      if (statusFilter === "in_progress" && !["diagnosis", "in_progress", "waiting_customer"].includes(order.status)) return false;
+      if (statusFilter === "in_progress" && order.status !== "in_progress") return false;
 
       const searchOrderNumber = order.order_number?.toLowerCase() ?? "";
       const searchPlate = order.vehicle_plate.toLowerCase().replace(/\s/g, "");

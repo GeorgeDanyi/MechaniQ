@@ -6,7 +6,10 @@ import type { InvoicePdfData, InvoicePdfVehicleRef } from "@/components/invoices
 import { buildCzechSpaydString, toCzechIban } from "@/lib/czech-iban";
 import type { Database } from "@/lib/database.types";
 import { renderInvoicePdfBuffer } from "@/lib/invoice-pdf-generator";
+import { sanitizeRasterLogoDataUrl } from "@/lib/media-validation";
+import { assertSameOrigin } from "@/lib/rate-limit";
 import { formatLicensePlate } from "@/lib/vehicle-format";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 export const runtime = "nodejs";
 
@@ -45,6 +48,11 @@ function getSingle<T>(value: T | T[] | null | undefined): T | null {
 }
 
 export async function POST(request: Request) {
+  const originCheck = assertSameOrigin(request);
+  if (!originCheck.ok) {
+    return NextResponse.json({ error: originCheck.error }, { status: 403 });
+  }
+
   const supabase = createRouteHandlerClient<Database>({ cookies });
   const {
     data: { user },
@@ -53,6 +61,12 @@ export async function POST(request: Request) {
   if (!user) {
     return NextResponse.json({ error: "Uživatel není přihlášen." }, { status: 401 });
   }
+
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  if (!access.canAccessFinance) {
+    return NextResponse.json({ error: "Nemáte oprávnění pracovat s fakturací." }, { status: 403 });
+  }
+  const tenantId = access.tenantUserId;
 
   let body: PreviewRequestBody;
   try {
@@ -115,7 +129,7 @@ export async function POST(request: Request) {
       .from("work_orders")
       .select("customer_id, order_number, intake_mileage, vehicle:vehicles(license_plate, make, model, mileage)")
       .eq("id", workOrderId)
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .maybeSingle();
     if (workOrderError) {
       return NextResponse.json({ error: "Nepodařilo se načíst zakázku." }, { status: 400 });
@@ -148,13 +162,13 @@ export async function POST(request: Request) {
         .from("customers")
         .select("full_name, address, ico, dic")
         .eq("id", resolvedCustomerId)
-        .eq("user_id", user.id)
+        .eq("user_id", tenantId)
         .maybeSingle(),
-      supabase.from("profiles").select("full_name, business_name, phone").eq("id", user.id).maybeSingle(),
+      supabase.from("profiles").select("full_name, business_name, phone").eq("id", tenantId).maybeSingle(),
       supabase
         .from("business_settings")
-        .select("company_name, address, ico, dic, is_vat_payer, bank_account, invoice_footer, logo_data_url")
-        .eq("user_id", user.id)
+        .select("company_name, address, ico, dic, is_vat_payer, bank_account, registry_note, invoice_footer, logo_data_url")
+        .eq("user_id", tenantId)
         .maybeSingle(),
     ]);
 
@@ -174,6 +188,7 @@ export async function POST(request: Request) {
         dic?: string | null;
         is_vat_payer?: boolean | null;
         bank_account?: string | null;
+        registry_note?: string | null;
         invoice_footer?: string | null;
         logo_data_url?: string | null;
       }
@@ -227,6 +242,7 @@ export async function POST(request: Request) {
       address: settings?.address ?? "",
       ico: settings?.ico ?? "",
       dic: settings?.dic ?? null,
+      registryNote: settings?.registry_note ?? null,
       phone: profile?.phone ?? null,
       email: user.email ?? null,
       bankAccount: settings?.bank_account ?? null,
@@ -248,7 +264,7 @@ export async function POST(request: Request) {
     })),
     isVatPayer,
     footerText: settings?.invoice_footer ?? null,
-    logoDataUrl: settings?.logo_data_url ?? null,
+    logoDataUrl: sanitizeRasterLogoDataUrl(settings?.logo_data_url),
     qrCodeDataUrl,
   };
 

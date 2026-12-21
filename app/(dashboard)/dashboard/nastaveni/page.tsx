@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { createServerComponentClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import type { WorkshopMemberItem } from "@/app/actions/team";
 import { SettingsPageContent } from "@/components/settings/settings-page-content";
 import { DataLoadError } from "@/components/ui/data-load-error";
@@ -26,6 +27,12 @@ async function NastaveniPageData() {
 
   if (!user) return null;
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  if (!access.canManageTeam) {
+    redirect("/dashboard");
+  }
+  const tenantId = access.tenantUserId;
+
   const [
     { data: profile, error: profileError },
     { data: mechanics, error: mechanicsError },
@@ -33,18 +40,17 @@ async function NastaveniPageData() {
     { data: priceListItems, error: priceListError },
     { data: smsTxData },
     { data: teamMembersData },
-    access,
   ] = await Promise.all([
     supabase
       .from("profiles")
       .select(
         "full_name, business_name, phone, service_address, service_website, service_logo_data_url, plan, plan_renewal_date, subscription_status, billing_interval, trial_ends_at, stripe_customer_id, sms_credits, default_hourly_rate, booking_enabled, booking_slug, booking_intro"
       )
-      .eq("id", user.id)
+      .eq("id", tenantId)
       .maybeSingle(),
-    supabase.from("mechanics").select("id, name, is_me").eq("user_id", user.id).order("name"),
-    supabase.from("working_hours").select("weekday, is_closed, opens_at, closes_at").eq("user_id", user.id).order("weekday"),
-    supabase.from("price_list_items").select("id, item_type, name, default_price").eq("user_id", user.id).order("name"),
+    supabase.from("mechanics").select("id, name, is_me").eq("user_id", tenantId).order("name"),
+    supabase.from("working_hours").select("weekday, is_closed, opens_at, closes_at").eq("user_id", tenantId).order("weekday"),
+    supabase.from("price_list_items").select("id, item_type, name, default_price").eq("user_id", tenantId).order("name"),
     (supabase as unknown as {
       from: (table: string) => {
         select: (q: string) => {
@@ -58,7 +64,7 @@ async function NastaveniPageData() {
     })
       .from("sms_credit_transactions")
       .select("id, delta, balance_after, reason, note, created_at")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("created_at", { ascending: false })
       .limit(10),
     (supabase as unknown as {
@@ -72,9 +78,8 @@ async function NastaveniPageData() {
     })
       .from("workshop_members")
       .select("id, email, full_name, role, status, invite_token, created_at, accepted_at")
-      .eq("owner_id", user.id)
+      .eq("owner_id", tenantId)
       .order("created_at", { ascending: false }),
-    getWorkshopAccessForUser(supabase, user.id),
   ]);
 
   if (profileError || mechanicsError || workingHoursError || priceListError) {

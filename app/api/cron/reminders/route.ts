@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { Resend } from "resend";
 import { escapeHtml, sanitizeEmailDisplayName } from "@/lib/html-escape";
+import { SMS_FEATURE_ENABLED } from "@/lib/feature-flags";
 import { buildRemindersForUser, type ReminderType } from "@/lib/reminders-engine";
 import { hasSmsPlanAccess, sendSMS } from "@/lib/sms";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -71,20 +72,25 @@ export async function GET(request: Request) {
       for (const candidate of activeReminders) {
         const enabled =
           (candidate.category === "stk" && settings.autopilot_stk_enabled) ||
-          (candidate.type === "oil_change" && settings.autopilot_oil_enabled) ||
+          ((candidate.type === "oil_change" || candidate.type === "tyre_change") && settings.autopilot_oil_enabled) ||
           (candidate.category === "appointment" && settings.autopilot_appointment_enabled) ||
           (candidate.category === "review" && settings.autopilot_review_enabled);
 
         if (!enabled) continue;
 
         const channels: Array<"email" | "sms"> =
-          settings.autopilot_channel === "both" ? ["email", "sms"] : [settings.autopilot_channel];
+          !SMS_FEATURE_ENABLED
+            ? ["email"]
+            : settings.autopilot_channel === "both"
+              ? ["email", "sms"]
+              : [settings.autopilot_channel];
 
         for (const ch of channels) {
           if (ch === "email") {
             if (!candidate.customerEmail || !resend) continue;
             const isTransactional = candidate.type === "appointment_24h" || candidate.type === "invoice_overdue";
             let unsubscribeHtml = "";
+            let unsubscribePostUrl: string | null = null;
             if (!isTransactional && candidate.customerId) {
               const { data: cRow } = await admin
                 .from("customers")
@@ -94,12 +100,22 @@ export async function GET(request: Request) {
               const optToken = (cRow as { opt_out_token?: string | null } | null)?.opt_out_token;
               if (optToken) {
                 const appOrigin = (process.env.NEXT_PUBLIC_APP_URL || "https://mechaniq.cz").replace(/\/+$/, "");
+                unsubscribePostUrl = `${appOrigin}/api/public/unsubscribe/${encodeURIComponent(optToken)}`;
                 unsubscribeHtml = `<hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0;" /><p style="font-size: 12px; color: #64748b;">Automatická servisní připomínka · ${safeServiceHtml} · <a href="${escapeHtml(`${appOrigin}/odhlasit/${encodeURIComponent(optToken)}`)}" style="color: #64748b; text-decoration: underline;">Odhlásit připomínky</a></p>`;
               }
             }
             const safeMsgHtml = escapeHtml(candidate.suggestedMessage).replace(/\n/g, "<br/>");
+            const fromEmail = process.env.RESEND_FROM_EMAIL?.trim() || "notifikace@mechaniq.cz";
             const { error: mailError } = await resend.emails.send({
-              from: `${safeFromName} <notifikace@mechaniq.cz>`,
+              from: `${safeFromName} <${fromEmail}>`,
+              ...(unsubscribePostUrl
+                ? {
+                    headers: {
+                      "List-Unsubscribe": `<${unsubscribePostUrl}>`,
+                      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+                    },
+                  }
+                : {}),
               to: candidate.customerEmail,
               subject: `${REMINDER_SUBJECTS[candidate.type]} – ${safeFromName}`,
               html: `<div style="font-family: Arial, sans-serif; color: #0f172a; max-width: 560px; line-height: 1.55;"><h2 style="color: #3451D1;">${safeServiceHtml}</h2><p>${safeMsgHtml}</p>${unsubscribeHtml}</div>`,

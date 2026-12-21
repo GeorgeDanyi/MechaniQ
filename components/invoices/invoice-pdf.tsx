@@ -24,6 +24,7 @@ type InvoicePdfIssuer = {
   address: string;
   ico: string;
   dic?: string | null;
+  registryNote?: string | null;
   phone?: string | null;
   email?: string | null;
   bankAccount?: string | null;
@@ -534,7 +535,12 @@ export function InvoicePdfDocument({ data }: { data: InvoicePdfData }) {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.issuerBrandName}>{data.issuer.name}</Text>
-                  {data.issuer.phone || data.issuer.email ? (
+                  {data.issuer.registryNote ? (
+              <Text style={[styles.partyLine, { marginTop: 3, fontSize: 7.6, color: SLATE_500 }]}>
+                {data.issuer.registryNote}
+              </Text>
+            ) : null}
+            {data.issuer.phone || data.issuer.email ? (
                     <Text style={styles.issuerSubline}>
                       {[data.issuer.phone, data.issuer.email].filter(Boolean).join("  ·  ")}
                     </Text>
@@ -577,6 +583,11 @@ export function InvoicePdfDocument({ data }: { data: InvoicePdfData }) {
                 </Text>
               ) : null}
             </View>
+            {data.issuer.registryNote ? (
+              <Text style={[styles.partyLine, { marginTop: 3, fontSize: 7.6, color: SLATE_500 }]}>
+                {data.issuer.registryNote}
+              </Text>
+            ) : null}
             {data.issuer.phone || data.issuer.email ? (
               <Text style={[styles.partyLine, { marginTop: 4, color: SLATE_500 }]}>
                 {[data.issuer.phone, data.issuer.email].filter(Boolean).join(" · ")}

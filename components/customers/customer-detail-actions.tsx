@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Pencil, Plus, Trash2 } from "lucide-react";
-import { deleteCustomer } from "@/app/actions/customers";
+import { Download, Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import { anonymizeCustomer, deleteCustomer } from "@/app/actions/customers";
 import { CustomerForm, type CustomerFormValues } from "@/components/customers/customer-form";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,8 @@ type CustomerDetailActionsProps = {
     email: string | null;
     address: string | null;
     notes: string | null;
+    marketing_opt_out?: boolean | null;
+    anonymized_at?: string | null;
   };
 };
 
@@ -34,6 +36,7 @@ export function CustomerDetailActions({ customer }: CustomerDetailActionsProps) 
   const router = useRouter();
   const [isEditOpen, setEditOpen] = useState(false);
   const [isDeleteOpen, setDeleteOpen] = useState(false);
+  const [isAnonymizeOpen, setAnonymizeOpen] = useState(false);
   const [, startTransition] = useTransition();
 
   const formValues = useMemo<CustomerFormValues & { phone: string | null }>(() => {
@@ -55,6 +58,7 @@ export function CustomerDetailActions({ customer }: CustomerDetailActionsProps) 
       city,
       zip,
       notes: customer.notes ?? "",
+      marketing_opt_out: Boolean(customer.marketing_opt_out),
     };
   }, [customer]);
 
@@ -72,9 +76,39 @@ export function CustomerDetailActions({ customer }: CustomerDetailActionsProps) 
     });
   };
 
+  const handleAnonymize = async () => {
+    startTransition(async () => {
+      const result = await anonymizeCustomer(customer.id);
+      if (!result.success) {
+        toastError(result.error ?? "Zákazníka se nepodařilo anonymizovat.");
+        return;
+      }
+
+      toastSuccess("Osobní údaje zákazníka byly anonymizovány (historie faktur zůstala zachována).");
+      setAnonymizeOpen(false);
+      router.refresh();
+    });
+  };
+
   return (
     <>
       <div className="flex flex-wrap gap-2">
+        <Button asChild variant="outline" className="gap-2">
+          <a href={`/api/customers/${customer.id}/export`} download>
+            <Download className="h-4 w-4" />
+            GDPR Export
+          </a>
+        </Button>
+        {!customer.anonymized_at ? (
+          <Button
+            variant="outline"
+            onClick={() => setAnonymizeOpen(true)}
+            className="gap-2 border-amber-200 text-amber-800 hover:bg-amber-50"
+          >
+            <ShieldAlert className="h-4 w-4" />
+            Anonymizovat
+          </Button>
+        ) : null}
         <Button variant="outline" onClick={() => setEditOpen(true)} className="gap-2">
           <Pencil className="h-4 w-4" />
           Upravit
@@ -104,6 +138,14 @@ export function CustomerDetailActions({ customer }: CustomerDetailActionsProps) 
         onConfirm={handleDelete}
         title="Smazat zákazníka?"
         description="Tato akce je nevratná. Pokud má zákazník zakázky, systém smazání nepovolí."
+      />
+
+      <ConfirmDialog
+        isOpen={isAnonymizeOpen}
+        onClose={() => setAnonymizeOpen(false)}
+        onConfirm={handleAnonymize}
+        title="Anonymizovat osobní údaje (GDPR)?"
+        description="Jméno, telefon, e-mail, adresa, poznámky a podpis zákazníka budou nevratně nahrazeny anonymními údaji a odhlášeny z připomínek. Vystavené faktury si ponechají svůj zákonný archivní otisk."
       />
 
     </>

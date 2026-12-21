@@ -225,10 +225,10 @@ export async function buildRemindersForUser(
   const autopilotChannelRaw = profile?.autopilot_channel;
   const autopilotSettings: AutopilotSettings = {
     google_review_url: profile?.google_review_url ?? "",
-    autopilot_stk_enabled: profile?.autopilot_stk_enabled ?? true,
-    autopilot_oil_enabled: profile?.autopilot_oil_enabled ?? true,
-    autopilot_appointment_enabled: profile?.autopilot_appointment_enabled ?? true,
-    autopilot_review_enabled: profile?.autopilot_review_enabled ?? true,
+    autopilot_stk_enabled: profile?.autopilot_stk_enabled ?? false,
+    autopilot_oil_enabled: profile?.autopilot_oil_enabled ?? false,
+    autopilot_appointment_enabled: profile?.autopilot_appointment_enabled ?? false,
+    autopilot_review_enabled: profile?.autopilot_review_enabled ?? false,
     autopilot_channel:
       autopilotChannelRaw === "sms" || autopilotChannelRaw === "both" ? autopilotChannelRaw : "email",
   };

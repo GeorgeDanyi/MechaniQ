@@ -27,6 +27,7 @@ import {
   saveAutopilotSettings,
 } from "@/app/actions/reminders";
 import { Button } from "@/components/ui/button";
+import { SMS_FEATURE_ENABLED } from "@/lib/feature-flags";
 import type {
   AutopilotChannel,
   AutopilotSettings,
@@ -312,15 +313,16 @@ export function RemindersPageContent({ overview, initialTab }: RemindersPageCont
                   Preferovaný automatický kanál (pro denní cron)
                 </label>
                 <select
-                  value={settings.autopilot_channel}
+                  value={SMS_FEATURE_ENABLED ? settings.autopilot_channel : "email"}
+                  disabled={!SMS_FEATURE_ENABLED}
                   onChange={(e) =>
                     setSettings((prev) => ({ ...prev, autopilot_channel: e.target.value as AutopilotChannel }))
                   }
-                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-brand-600"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-brand-600 disabled:bg-slate-50 disabled:text-slate-600"
                 >
-                  <option value="email">E-mail (Resend)</option>
-                  <option value="sms">SMS (SMSAPI)</option>
-                  <option value="both">E-mail + SMS</option>
+                  <option value="email">E-mail (automaticky) + WhatsApp (1 klik)</option>
+                  {SMS_FEATURE_ENABLED ? <option value="sms">SMS (SMSAPI)</option> : null}
+                  {SMS_FEATURE_ENABLED ? <option value="both">E-mail + SMS</option> : null}
                 </select>
               </div>
             </div>
@@ -568,18 +570,20 @@ export function RemindersPageContent({ overview, initialTab }: RemindersPageCont
                       Poslat e-mail
                     </Button>
 
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={isBusy || !item.customerPhone}
-                      title={item.customerPhone ? `Odeslat SMS na ${item.customerPhone}` : "Zákazník nemá telefon"}
-                      onClick={() => handleDispatch(item, "sms")}
-                      className="h-8 gap-1.5 text-xs"
-                    >
-                      <MessageSquare className="h-3.5 w-3.5" />
-                      Poslat SMS
-                    </Button>
+                    {SMS_FEATURE_ENABLED ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={isBusy || !item.customerPhone}
+                        title={item.customerPhone ? `Odeslat SMS na ${item.customerPhone}` : "Zákazník nemá telefon"}
+                        onClick={() => handleDispatch(item, "sms")}
+                        className="h-8 gap-1.5 text-xs"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        Poslat SMS
+                      </Button>
+                    ) : null}
                   </div>
 
                   <button

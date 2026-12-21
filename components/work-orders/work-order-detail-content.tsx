@@ -43,6 +43,7 @@ import { WorkOrderPhotos } from "@/components/work-orders/WorkOrderPhotos";
 import { WorkOrderStatus } from "@/components/ui/status-badge";
 import type { ApprovalStatus } from "@/lib/database.types";
 import type { DviInspectionItem } from "@/lib/dvi-types";
+import { SMS_FEATURE_ENABLED } from "@/lib/feature-flags";
 import type { DamageMarker } from "@/lib/intake-types";
 import {
   AlertDialog,
@@ -160,6 +161,8 @@ type WorkOrderDetailContentProps = {
   smsLogs: SmsLogRow[];
   invoices: InvoiceRow[];
   currentUserId: string;
+  tenantUserId?: string;
+  canAccessFinance?: boolean;
   isVatPayer?: boolean;
   priceListItems?: PriceListItemOption[];
   inventoryItems?: InventoryPickerOption[];
@@ -236,6 +239,8 @@ export function WorkOrderDetailContent({
   initialNotes,
   smsLogs,
   invoices,
+  tenantUserId,
+  canAccessFinance = true,
   isVatPayer = false,
   priceListItems = [],
   inventoryItems = [],
@@ -1021,12 +1026,13 @@ export function WorkOrderDetailContent({
 
           <WorkOrderDvi
             workOrderId={order.id}
+            tenantUserId={tenantUserId}
             initialItems={initialInspections}
             availablePhotos={availablePhotos}
             onWorkOrderItemAdded={(created) => setItems((prev) => [...prev, created])}
           />
 
-          <WorkOrderPhotos workOrderId={order.id} />
+          <WorkOrderPhotos workOrderId={order.id} tenantUserId={tenantUserId} />
 
           <VehicleIntakeInspection
             workOrderId={order.id}
@@ -1427,42 +1433,73 @@ export function WorkOrderDetailContent({
                   ))}
                 </div>
               )}
-              {invoices.length > 0 ? (
-                <Link
-                  href={`/dashboard/faktury/${invoices[0].id}`}
-                  className="text-sm text-brand-600 hover:text-brand-700 font-medium mt-3 block"
-                >
-                  Zobrazit fakturu {invoices[0].invoice_number ?? ""}
-                </Link>
-              ) : order.status === "done" || order.status === "delivered" ? (
+              {canAccessFinance ? (
+                invoices.length > 0 ? (
+                  <Link
+                    href={`/dashboard/faktury/${invoices[0].id}`}
+                    className="text-sm text-brand-600 hover:text-brand-700 font-medium mt-3 block"
+                  >
+                    Zobrazit fakturu {invoices[0].invoice_number ?? ""}
+                  </Link>
+                ) : order.status === "done" || order.status === "delivered" ? (
+                  <button
+                    type="button"
+                    className="text-sm text-brand-600 hover:text-brand-700 font-medium mt-3 block"
+                    onClick={() => router.push(`/dashboard/faktury/new?work_order_id=${order.id}`)}
+                  >
+                    + Vystavit fakturu
+                  </button>
+                ) : (
+                  <p className="mt-3 text-sm text-ink-tertiary">Fakturu lze vystavit po dokončení zakázky.</p>
+                )
+              ) : null}
+              {SMS_FEATURE_ENABLED ? (
                 <button
                   type="button"
-                  className="text-sm text-brand-600 hover:text-brand-700 font-medium mt-3 block"
-                  onClick={() => router.push(`/dashboard/faktury/new?work_order_id=${order.id}`)}
+                  onClick={() => {
+                    if (!customer.phone) {
+                      toastError("Zákazník nemá vyplněné telefonní číslo.");
+                      return;
+                    }
+                    if (!selectedSmsTemplateId && smsTemplates.length > 0) {
+                      setSelectedSmsTemplateId(smsTemplates[0].id);
+                    }
+                    setShowSmsModal(true);
+                  }}
+                  disabled={isPending}
+                  className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 >
-                  + Vystavit fakturu
+                  <MessageSquare className="h-4 w-4" />
+                  Poslat SMS zákazníkovi
                 </button>
               ) : (
-                <p className="mt-3 text-sm text-ink-tertiary">Fakturu lze vystavit po dokončení zakázky.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const digits = (customer.phone ?? "").replace(/[^\d]/g, "");
+                    const waPhone =
+                      digits.length === 9 ? `420${digits}` : digits.startsWith("00") ? digits.slice(2) : digits;
+                    if (!waPhone) {
+                      toastError("Zákazník nemá vyplněné telefonní číslo.");
+                      return;
+                    }
+                    const currentLabel = statusLabel[status] ?? status;
+                    const text = `Dobrý den, píšeme z autoservisu ohledně zakázky ${
+                      order.order_number ?? ""
+                    } (${licensePlate}). Aktuální stav: ${currentLabel}.`;
+                    window.open(
+                      `https://wa.me/${waPhone}?text=${encodeURIComponent(text)}`,
+                      "_blank",
+                      "noopener,noreferrer"
+                    );
+                  }}
+                  disabled={isPending}
+                  className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-100/70 disabled:opacity-50"
+                >
+                  <MessageSquare className="h-4 w-4" />
+                  Napsat přes WhatsApp
+                </button>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  if (!customer.phone) {
-                    toastError("Zákazník nemá vyplněné telefonní číslo.");
-                    return;
-                  }
-                  if (!selectedSmsTemplateId && smsTemplates.length > 0) {
-                    setSelectedSmsTemplateId(smsTemplates[0].id);
-                  }
-                  setShowSmsModal(true);
-                }}
-                disabled={isPending}
-                className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              >
-                <MessageSquare className="h-4 w-4" />
-                Poslat SMS zákazníkovi
-              </button>
             </div>
           </div>
 

@@ -2,9 +2,11 @@ import Link from "next/link";
 import { createServerComponentClient } from "@supabase/auth-helpers-nextjs";
 import { ArrowLeft } from "lucide-react";
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { BillingSettingsForm } from "@/components/invoices/billing-settings-form";
 import { Button } from "@/components/ui/button";
 import type { Database } from "@/lib/database.types";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 export default async function NastaveniFakturacePage() {
   const supabase = createServerComponentClient<Database>({ cookies });
@@ -14,10 +16,15 @@ export default async function NastaveniFakturacePage() {
 
   if (!user) return null;
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  if (!access.canManageTeam) {
+    redirect("/dashboard/zakazky");
+  }
+
   const { data } = await supabase
     .from("business_settings")
-    .select("company_name, address, ico, dic, is_vat_payer, default_due_days, bank_account, invoice_footer, logo_data_url")
-    .eq("user_id", user.id)
+    .select("company_name, address, ico, dic, is_vat_payer, default_due_days, bank_account, registry_note, invoice_footer, logo_data_url")
+    .eq("user_id", access.tenantUserId)
     .maybeSingle();
   const settings = data as
     | {
@@ -28,6 +35,7 @@ export default async function NastaveniFakturacePage() {
         is_vat_payer?: boolean | null;
         default_due_days?: number | null;
         bank_account?: string | null;
+        registry_note?: string | null;
         invoice_footer?: string | null;
         logo_data_url?: string | null;
       }
@@ -57,6 +65,7 @@ export default async function NastaveniFakturacePage() {
           is_vat_payer: settings?.is_vat_payer ?? false,
           default_due_days: settings?.default_due_days ?? 14,
           bank_account: settings?.bank_account ?? "",
+          registry_note: settings?.registry_note ?? "",
           invoice_footer: settings?.invoice_footer ?? "",
           logo_data_url: settings?.logo_data_url ?? "",
         }}

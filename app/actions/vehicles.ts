@@ -6,6 +6,7 @@ import { cookies } from "next/headers";
 import type { Database, TableRow } from "@/lib/database.types";
 import { lookupVehicleInRsv } from "@/lib/rsv-api";
 import { formatLicensePlate } from "@/lib/vehicle-format";
+import { assertWorkshopWriteAccess } from "@/lib/workshop-access";
 
 type Vehicle = TableRow<"vehicles">;
 type SupabaseMessageError = { message: string } | null;
@@ -98,7 +99,12 @@ async function getAuthenticatedContext() {
     return { supabase, userId: null as string | null, error: "Uživatel není přihlášen." };
   }
 
-  return { supabase, userId: user.id, error: null as string | null };
+  const check = await assertWorkshopWriteAccess(supabase, user.id);
+  if (!check.allowed) {
+    return { supabase, userId: null as string | null, error: check.error };
+  }
+
+  return { supabase, userId: check.access.tenantUserId, error: null as string | null };
 }
 
 export async function addVehicleToCustomer(

@@ -27,6 +27,7 @@ export type CustomerFormValues = {
   city: string;
   zip: string;
   notes: string;
+  marketing_opt_out?: boolean;
 };
 
 type CustomerFormProps = {
@@ -102,6 +103,7 @@ export function CustomerForm({ isOpen, onClose, onAddVehicle, customer }: Custom
       zip: customer?.zip ?? parsedAddress.zip,
       notes: customer?.notes ?? "",
       address: customer?.address ?? "",
+      marketing_opt_out: Boolean(customer?.marketing_opt_out),
     };
   }, [customer]);
 
@@ -179,6 +181,7 @@ export function CustomerForm({ isOpen, onClose, onAddVehicle, customer }: Custom
     formData.set("city", values.city);
     formData.set("zip", values.zip);
     formData.set("notes", values.notes);
+    formData.set("marketing_opt_out", values.marketing_opt_out ? "true" : "false");
 
     startTransition(async () => {
       const loadingId = toastLoading(isEdit ? "Ukládám změny zákazníka..." : "Vytvářím zákazníka...");
@@ -463,6 +466,25 @@ export function CustomerForm({ isOpen, onClose, onAddVehicle, customer }: Custom
               onChange={(event) => setValues((prev) => ({ ...prev, notes: event.target.value }))}
               className="min-h-[48px] w-full rounded-lg border border-slate-300 px-3 py-3 text-base outline-none transition focus:border-brand-600"
             />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={Boolean(values.marketing_opt_out)}
+                onChange={(event) =>
+                  setValues((prev) => ({ ...prev, marketing_opt_out: event.target.checked }))
+                }
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-600"
+              />
+              <span>
+                <span className="font-medium text-slate-900">Neposílat servisní připomínky a hodnocení (opt-out)</span>
+                <span className="block text-xs text-ink-secondary">
+                  Respektuje odhlášení zákazníka dle § 7 zák. 480/2004 Sb. Transakční zprávy k aktivním zakázkám zůstávají.
+                </span>
+              </span>
+            </label>
           </div>
           </div>
 

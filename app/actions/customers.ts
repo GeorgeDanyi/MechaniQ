@@ -6,6 +6,7 @@ import { cookies } from "next/headers";
 import type { Database, TableRow } from "@/lib/database.types";
 import { isValidEmail, normalizePhone } from "@/lib/validation";
 import { formatLicensePlate } from "@/lib/vehicle-format";
+import { assertWorkshopWriteAccess, getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 type Customer = TableRow<"customers">;
 type SupabaseMessageError = { message: string } | null;
@@ -140,7 +141,7 @@ function getCustomersTable(supabase: ReturnType<typeof createServerActionClient<
   };
 }
 
-async function getAuthenticatedContext() {
+async function getAuthenticatedContext(mode: "write" | "read" = "write") {
   const supabase = createServerActionClient<Database>({ cookies });
   const {
     data: { user },
@@ -151,7 +152,17 @@ async function getAuthenticatedContext() {
     return { supabase, userId: null as string | null, error: "Uživatel není přihlášen." };
   }
 
-  return { supabase, userId: user.id, error: null as string | null };
+  if (mode === "read") {
+    const access = await getWorkshopAccessForUser(supabase, user.id);
+    return { supabase, userId: access.tenantUserId, error: null as string | null };
+  }
+
+  const check = await assertWorkshopWriteAccess(supabase, user.id);
+  if (!check.allowed) {
+    return { supabase, userId: null as string | null, error: check.error };
+  }
+
+  return { supabase, userId: check.access.tenantUserId, error: null as string | null };
 }
 
 export async function createCustomerWithVehicle(
@@ -266,7 +277,7 @@ export async function createCustomer(formData: FormData): Promise<CustomerAction
     return { success: false, error: authError ?? "Uživatel není přihlášen." };
   }
 
-  const payload: Database["public"]["Tables"]["customers"]["Insert"] = {
+  const payload: Database["public"]["Tables"]["customers"]["Insert"] & { marketing_opt_out?: boolean } = {
     user_id: userId,
     first_name: firstName,
     last_name: lastName,
@@ -278,6 +289,7 @@ export async function createCustomer(formData: FormData): Promise<CustomerAction
     email,
     address: buildAddress(formData),
     notes: normalizeOptional(formData.get("notes")),
+    marketing_opt_out: String(formData.get("marketing_opt_out") ?? "") === "true",
   };
 
   const customersTable = getCustomersTable(supabase);
@@ -329,7 +341,7 @@ export async function updateCustomer(
     return { success: false, error: authError ?? "Uživatel není přihlášen." };
   }
 
-  const payload: Database["public"]["Tables"]["customers"]["Update"] = {
+  const payload: Database["public"]["Tables"]["customers"]["Update"] & { marketing_opt_out?: boolean } = {
     first_name: firstName,
     last_name: lastName,
     full_name: fullName,
@@ -340,6 +352,9 @@ export async function updateCustomer(
     email,
     address: buildAddress(formData),
     notes: normalizeOptional(formData.get("notes")),
+    ...(formData.has("marketing_opt_out")
+      ? { marketing_opt_out: String(formData.get("marketing_opt_out") ?? "") === "true" }
+      : {}),
   };
 
   const customersTable = getCustomersTable(supabase);
@@ -448,7 +463,7 @@ export async function getCustomerById(id: string): Promise<CustomerActionResult<
     return { success: false, error: "Chybí identifikátor zákazníka." };
   }
 
-  const { supabase, userId, error: authError } = await getAuthenticatedContext();
+  const { supabase, userId, error: authError } = await getAuthenticatedContext("read");
   if (!userId) {
     return { success: false, error: authError ?? "Uživatel není přihlášen." };
   }
@@ -624,4 +639,54 @@ export async function importCustomers(
       skippedItems,
     },
   };
+}
+
+export async function anonymizeCustomer(id: string): Promise<CustomerActionResult> {
+  if (!id) {
+    return { success: false, error: "Chybí identifikátor zákazníka." };
+  }
+
+  const { supabase, userId, error: authError } = await getAuthenticatedContext();
+  if (!userId) {
+    return { success: false, error: authError ?? "Uživatel není přihlášen." };
+  }
+
+  const nowIso = new Date().toISOString();
+  const { error } = await supabase
+    .from("customers")
+    .update({
+      first_name: "Anonymizovaný",
+      last_name: "zákazník",
+      full_name: "Anonymizovaný zákazník",
+      phone: null,
+      email: null,
+      address: null,
+      notes: null,
+      ico: null,
+      dic: null,
+      marketing_opt_out: true,
+      anonymized_at: nowIso,
+    } as never)
+    .eq("id", id)
+    .eq("user_id", userId);
+
+  if (error) {
+    return { success: false, error: error.message };
+  }
+
+  // Also clear signatures and customer-identifying approval notes on associated work orders
+  await supabase
+    .from("work_orders")
+    .update({
+      customer_signature_data_url: null,
+      customer_notes: null,
+      approval_customer_note: null,
+    } as never)
+    .eq("customer_id", id)
+    .eq("user_id", userId);
+
+  revalidatePath("/dashboard/zakaznici");
+  revalidatePath(`/dashboard/zakaznici/${id}`);
+  revalidatePath("/dashboard/zakazky");
+  return { success: true };
 }

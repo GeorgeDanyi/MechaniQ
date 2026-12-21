@@ -35,7 +35,7 @@ const FEATURES = [
     icon: FileSpreadsheet,
     title: "Česká fakturace s QR platbou a ISDOC",
     description:
-      "Doplnění firmy z ARES, profesionální PDF faktura s QR kódem (SPAYD), podpora plátců i neplátců DPH a export ISDOC 6.0.2 pro účetní.",
+      "Doplnění firmy z ARES, profesionální PDF faktura s QR kódem (SPAYD), podpora plátců i neplátců DPH a export ISDOC 6.0.1 pro účetní.",
   },
   {
     icon: BellRing,
@@ -275,12 +275,16 @@ export default async function HomePage() {
               <span>{LEGAL_OPERATOR.brandName}</span>
             </div>
             <p className="mt-2 text-xs text-slate-500">
-              {LEGAL_OPERATOR.companyName} · IČO: {LEGAL_OPERATOR.ico} · {LEGAL_OPERATOR.supportEmail}
+              {LEGAL_OPERATOR.companyName} · IČO: {LEGAL_OPERATOR.ico} · {LEGAL_OPERATOR.registeredAddress} ·{" "}
+              {LEGAL_OPERATOR.registryNote} · {LEGAL_OPERATOR.supportEmail}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-5 text-sm text-slate-600">
             <Link href="/vop" className="hover:text-brand-600 hover:underline">
               Obchodní podmínky (VOP)
+            </Link>
+            <Link href="/dpa" className="hover:text-brand-600 hover:underline">
+              Zpracovatelská smlouva (DPA)
             </Link>
             <Link href="/ochrana-udaju" className="hover:text-brand-600 hover:underline">
               Ochrana osobních údajů (GDPR)

@@ -25,11 +25,16 @@ import {
   type DviSeverity,
 } from "@/lib/dvi-types";
 import { createSupabaseBrowserClient } from "@/lib/supabase";
+import {
+  ALLOWED_WORK_ORDER_PHOTO_MIMES,
+  MAX_WORK_ORDER_PHOTO_BYTES,
+} from "@/lib/media-validation";
 import { toastError, toastSuccess } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 
 type WorkOrderDviProps = {
   workOrderId: string;
+  tenantUserId?: string;
   initialItems: DviInspectionItem[];
   availablePhotos?: Array<{ id: string; url: string; caption: string | null }>;
   onWorkOrderItemAdded?: (item: {
@@ -50,6 +55,7 @@ const currencyFormatter = new Intl.NumberFormat("cs-CZ", {
 
 export function WorkOrderDvi({
   workOrderId,
+  tenantUserId,
   initialItems,
   availablePhotos = [],
   onWorkOrderItemAdded,
@@ -214,11 +220,11 @@ export function WorkOrderDvi({
     event.target.value = "";
     if (!file || !targetItemId) return;
 
-    if (!file.type.startsWith("image/")) {
-      toastError("Vyberte prosím obrázek.");
+    if (!ALLOWED_WORK_ORDER_PHOTO_MIMES.has(file.type.toLowerCase())) {
+      toastError("Vyberte prosím obrázek ve formátu JPG, PNG, WebP nebo HEIC.");
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
+    if (file.size > MAX_WORK_ORDER_PHOTO_BYTES) {
       toastError("Fotka je větší než limit 5 MB.");
       return;
     }
@@ -234,7 +240,8 @@ export function WorkOrderDvi({
       }
 
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "-");
-      const storagePath = `${user.id}/${workOrderId}/dvi-${Date.now()}-${safeName}`;
+      const folderUserId = tenantUserId || user.id;
+      const storagePath = `${folderUserId}/${workOrderId}/dvi-${Date.now()}-${safeName}`;
       const { error: uploadError } = await supabase.storage
         .from("work-order-photos")
         .upload(storagePath, file, { upsert: false });

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { unstable_noStore as noStore } from "next/cache";
 import { notFound } from "next/navigation";
 import QRCode from "qrcode";
@@ -6,12 +7,18 @@ import { buildCzechSpaydString, formatInvoiceVariableSymbol, toCzechIban } from 
 import type { ApprovalStatus } from "@/lib/database.types";
 import type { DviInspectionItem, DviSeverity } from "@/lib/dvi-types";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+import { sanitizeRasterLogoDataUrl } from "@/lib/media-validation";
 import { resolveSignedPhotoUrl } from "@/lib/storage-photos";
 import { formatLicensePlate } from "@/lib/vehicle-format";
 import { normalizeWorkOrderStatus } from "@/lib/work-order-statuses";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+
+export const metadata: Metadata = {
+  title: "Stav zakázky",
+  robots: { index: false, follow: false },
+};
 
 export default async function PublicWorkOrderPortalPage({
   params,
@@ -124,6 +131,7 @@ export default async function PublicWorkOrderPortalPage({
       .from("invoices")
       .select("invoice_number, status, issue_date, due_date, total")
       .eq("work_order_id", order.id)
+      .neq("status", "draft")
       .order("created_at", { ascending: false })
       .limit(1),
   ]);
@@ -188,7 +196,9 @@ export default async function PublicWorkOrderPortalPage({
   const inspections: DviInspectionItem[] = await Promise.all(
     ((inspectionsData ?? []) as Array<Record<string, unknown>>).map(async (row) => {
       const rawPhotoUrl = row.photo_url ? String(row.photo_url) : null;
-      const signedPhotoUrl = rawPhotoUrl ? await resolveSignedPhotoUrl(admin, rawPhotoUrl) : null;
+      const signedPhotoUrl = rawPhotoUrl
+        ? await resolveSignedPhotoUrl(admin, rawPhotoUrl, order.user_id)
+        : null;
       return {
         id: String(row.id ?? ""),
         work_order_id: String(row.work_order_id ?? order.id),
@@ -210,7 +220,7 @@ export default async function PublicWorkOrderPortalPage({
       ((photosData ?? []) as unknown as Array<Record<string, unknown>>).map(async (row) => {
         const storagePath = row.storage_path ? String(row.storage_path) : "";
         const directUrl = row.url ? String(row.url) : "";
-        const resolvedUrl = await resolveSignedPhotoUrl(admin, storagePath || directUrl);
+        const resolvedUrl = await resolveSignedPhotoUrl(admin, storagePath || directUrl, order.user_id);
         return {
           id: String(row.id ?? ""),
           url: resolvedUrl,
@@ -246,7 +256,9 @@ export default async function PublicWorkOrderPortalPage({
       name: settings?.company_name || profile?.business_name || "MechaniQ Autoservis",
       address: settings?.address || profile?.service_address || null,
       phone: profile?.phone || null,
-      logoDataUrl: settings?.logo_data_url || profile?.service_logo_data_url || null,
+      logoDataUrl:
+        sanitizeRasterLogoDataUrl(settings?.logo_data_url) ||
+        sanitizeRasterLogoDataUrl(profile?.service_logo_data_url),
       bankAccount,
     },
     customer: { firstName },

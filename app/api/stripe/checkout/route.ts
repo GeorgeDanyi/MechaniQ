@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import type { Database } from "@/lib/database.types";
+import { SMS_FEATURE_ENABLED } from "@/lib/feature-flags";
 import {
   getPlanById,
   getSmsPackById,
@@ -13,8 +14,10 @@ import {
   type PlanId,
   type SmsPackId,
 } from "@/lib/pricing";
+import { assertSameOrigin } from "@/lib/rate-limit";
 import { getAppBaseUrl, getStripeClient, isStripeConfigured } from "@/lib/stripe";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 type CheckoutRequestBody =
   | {
@@ -28,6 +31,11 @@ type CheckoutRequestBody =
     };
 
 export async function POST(request: Request) {
+  const originCheck = assertSameOrigin(request);
+  if (!originCheck.ok) {
+    return NextResponse.json({ error: originCheck.error }, { status: 403 });
+  }
+
   if (!isStripeConfigured()) {
     return NextResponse.json(
       {
@@ -48,6 +56,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Uživatel není přihlášen." }, { status: 401 });
   }
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  if (!access.canManageBilling) {
+    return NextResponse.json(
+      { error: "Předplatné může spravovat pouze majitel servisu." },
+      { status: 403 }
+    );
+  }
+
   let body: CheckoutRequestBody;
   try {
     body = (await request.json()) as CheckoutRequestBody;
@@ -58,7 +74,7 @@ export async function POST(request: Request) {
   const admin = createSupabaseAdminClient();
   const { data: profileData, error: profileError } = await admin
     .from("profiles")
-    .select("id, full_name, business_name, stripe_customer_id, stripe_subscription_id")
+    .select("id, full_name, business_name, stripe_customer_id, stripe_subscription_id, subscription_status, trial_ends_at")
     .eq("id", user.id)
     .maybeSingle();
 
@@ -72,6 +88,8 @@ export async function POST(request: Request) {
     business_name: string | null;
     stripe_customer_id: string | null;
     stripe_subscription_id: string | null;
+    subscription_status: string | null;
+    trial_ends_at: string | null;
   };
 
   try {
@@ -95,6 +113,12 @@ export async function POST(request: Request) {
     }
 
     if (body.type === "sms_pack") {
+      if (!SMS_FEATURE_ENABLED) {
+        return NextResponse.json(
+          { error: "Nákup SMS kreditů je dočasně pozastaven. Aplikace nyní používá E-mail a WhatsApp." },
+          { status: 503 }
+        );
+      }
       const pack = getSmsPackById(body.packId);
       if (!pack) {
         return NextResponse.json({ error: "Neplatný balíček SMS kreditů." }, { status: 400 });
@@ -143,6 +167,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Neplatný tarif předplatného." }, { status: 400 });
     }
 
+    // Prevent creating a second concurrent Stripe subscription — route existing subscribers to Stripe Billing Portal
+    const hasActiveStripeSub =
+      Boolean(profile.stripe_subscription_id) &&
+      ["active", "trialing", "past_due"].includes((profile.subscription_status ?? "").toLowerCase());
+    if (hasActiveStripeSub) {
+      const portalSession = await stripe.billingPortal.sessions.create({
+        customer: customerId,
+        return_url: `${baseUrl}/dashboard/nastaveni#predplatne`,
+        locale: "cs",
+      });
+      return NextResponse.json({ url: portalSession.url });
+    }
+
     const configuredPriceId = getStripePriceIdForPlan(plan.id, interval);
     const lineItem: Stripe.Checkout.SessionCreateParams.LineItem = configuredPriceId
       ? { price: configuredPriceId, quantity: 1 }
@@ -172,7 +209,9 @@ export async function POST(request: Request) {
       customer_update: { name: "auto", address: "auto" },
       locale: "cs",
       subscription_data: {
-        ...(profile.stripe_subscription_id ? {} : { trial_period_days: TRIAL_DAYS }),
+        ...(profile.stripe_subscription_id || profile.trial_ends_at
+          ? {}
+          : { trial_period_days: TRIAL_DAYS }),
         metadata: {
           supabase_user_id: user.id,
           plan_id: plan.id,

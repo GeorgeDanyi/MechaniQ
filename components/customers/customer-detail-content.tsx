@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft, Car, Mail, Phone } from "lucide-react";
+import { ArrowLeft, BellOff, Car, Mail, Phone, ShieldAlert } from "lucide-react";
 import { CustomerDetailActions } from "@/components/customers/customer-detail-actions";
 import type { TableRow } from "@/lib/database.types";
 import { formatCustomerName } from "@/lib/utils";
@@ -29,6 +29,10 @@ const currencyFormatter = new Intl.NumberFormat("cs-CZ", {
 
 export function CustomerDetailContent({ customer, vehicles, workOrders }: CustomerDetailContentProps) {
   const fullName = formatCustomerName(customer.first_name, customer.last_name, customer.full_name);
+  const customerExt = customer as Customer & {
+    marketing_opt_out?: boolean | null;
+    anonymized_at?: string | null;
+  };
   const initials = fullName
     .split(/\s+/)
     .slice(0, 2)
@@ -60,6 +64,18 @@ export function CustomerDetailContent({ customer, vehicles, workOrders }: Custom
               <Phone className="h-4 w-4 text-ink-tertiary" />
               {customer.phone ?? "-"}
             </p>
+            {customerExt.marketing_opt_out ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+                <BellOff className="h-3.5 w-3.5" />
+                Připomínky odhlášeny (opt-out)
+              </span>
+            ) : null}
+            {customerExt.anonymized_at ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                <ShieldAlert className="h-3.5 w-3.5" />
+                GDPR anonymizováno
+              </span>
+            ) : null}
           </div>
         </div>
       </header>

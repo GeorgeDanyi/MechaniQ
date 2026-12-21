@@ -13,6 +13,7 @@ import {
   parseDamageMarkers,
 } from "@/lib/intake-types";
 import { formatLicensePlate } from "@/lib/vehicle-format";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 const dateFormatter = new Intl.DateTimeFormat("cs-CZ", { dateStyle: "medium" });
 const dateTimeFormatter = new Intl.DateTimeFormat("cs-CZ", {
@@ -33,24 +34,27 @@ export default async function WorkOrderProtocolPage({ params }: { params: { id: 
 
   if (!user) return null;
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  const tenantId = access.tenantUserId;
+
   const [{ data: profile }, { data: billing }, { data: order }, { data: orderItems }, { data: inspections }] = await Promise.all([
     supabase
       .from("profiles")
       .select("business_name, phone, full_name, service_address")
-      .eq("id", user.id)
+      .eq("id", tenantId)
       .maybeSingle(),
     supabase
       .from("business_settings")
-      .select("company_name, address")
-      .eq("user_id", user.id)
+      .select("company_name, address, ico, dic, registry_note")
+      .eq("user_id", tenantId)
       .maybeSingle(),
     supabase
       .from("work_orders")
       .select(
-        "id, order_number, title, description, estimated_completion, total_price, created_at, assigned_to, intake_damage_markers, intake_fuel_level, intake_mileage, customer_signature_data_url, customer_signed_at, customer:customers(id, full_name, phone, email, address), vehicle:vehicles(license_plate, make, model, year, vin, mileage)"
+        "id, order_number, title, description, estimated_completion, total_price, created_at, assigned_to, intake_damage_markers, intake_fuel_level, intake_mileage, customer_signature_data_url, customer_signed_at, customer_signature_hash, customer:customers(id, full_name, phone, email, address), vehicle:vehicles(license_plate, make, model, year, vin, mileage)"
       )
       .eq("id", params.id)
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .maybeSingle(),
     supabase
       .from("work_order_items")
@@ -70,7 +74,7 @@ export default async function WorkOrderProtocolPage({ params }: { params: { id: 
       .from("work_order_inspections")
       .select("id, category, item_name, severity, note, estimated_price, sort_order")
       .eq("work_order_id", params.id)
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("sort_order", { ascending: true }),
   ]);
 
@@ -89,6 +93,7 @@ export default async function WorkOrderProtocolPage({ params }: { params: { id: 
     intake_mileage?: number | null;
     customer_signature_data_url?: string | null;
     customer_signed_at?: string | null;
+    customer_signature_hash?: string | null;
     customer: unknown;
     vehicle: unknown;
   };
@@ -98,7 +103,14 @@ export default async function WorkOrderProtocolPage({ params }: { params: { id: 
       phone?: string | null;
       service_address?: string | null;
     } | null) ?? null;
-  const billingRow = (billing as { company_name?: string | null; address?: string | null } | null) ?? null;
+  const billingRow =
+    (billing as {
+      company_name?: string | null;
+      address?: string | null;
+      ico?: string | null;
+      dic?: string | null;
+      registry_note?: string | null;
+    } | null) ?? null;
 
   const customer = Array.isArray(orderRow.customer) ? orderRow.customer[0] : orderRow.customer;
   const vehicle = Array.isArray(orderRow.vehicle) ? orderRow.vehicle[0] : orderRow.vehicle;
@@ -143,9 +155,18 @@ export default async function WorkOrderProtocolPage({ params }: { params: { id: 
       <article id="protocol-print-content" className="protocol-page rounded-lg border border-slate-200 bg-white p-8 text-black shadow-sm">
         <header className="mb-6 flex items-start justify-between border-b border-slate-300 pb-4">
           <div>
-            <p className="text-2xl font-bold tracking-wide">MechaniQ</p>
-            <p className="mt-1 text-sm font-medium">{serviceName}</p>
-            <p className="text-sm">{serviceAddress}</p>
+            <p className="text-2xl font-bold tracking-wide">{serviceName}</p>
+            <p className="mt-1 text-sm">{serviceAddress}</p>
+            {billingRow?.ico || billingRow?.dic ? (
+              <p className="text-xs text-slate-700">
+                {[billingRow?.ico ? `IČO: ${billingRow.ico}` : null, billingRow?.dic ? `DIČ: ${billingRow.dic}` : null]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            ) : null}
+            {billingRow?.registry_note ? (
+              <p className="text-xs text-slate-600">{billingRow.registry_note}</p>
+            ) : null}
             <p className="text-sm">Tel: {servicePhone}</p>
           </div>
           <div className="text-right">
@@ -344,6 +365,13 @@ export default async function WorkOrderProtocolPage({ params }: { params: { id: 
           </div>
         </section>
 
+        <section className="mb-4 rounded border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">
+          Svým podpisem zákazník potvrzuje předání vozidla do opravy, souhlasí se zapsaným stavem tachometru,
+          paliva, karoserie a předpokládaným rozsahem prací. Zákazník bere na vědomí, že servis jako správce
+          zpracovává jeho osobní údaje za účelem plnění smlouvy o opravě a zákonných povinností dle čl. 6 odst.
+          1 písm. b) a c) GDPR.
+        </section>
+
         <section className="grid grid-cols-2 gap-10 text-sm">
           <div>
             {orderRow.customer_signature_data_url ? (
@@ -362,6 +390,11 @@ export default async function WorkOrderProtocolPage({ params }: { params: { id: 
             {orderRow.customer_signed_at ? (
               <p className="text-center text-xs text-slate-500">
                 Podepsáno: {dateTimeFormatter.format(new Date(orderRow.customer_signed_at))}
+              </p>
+            ) : null}
+            {orderRow.customer_signature_hash ? (
+              <p className="text-center font-mono text-[10px] text-slate-400">
+                SHA-256: {orderRow.customer_signature_hash.slice(0, 16)}
               </p>
             ) : null}
           </div>

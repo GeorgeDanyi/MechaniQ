@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import type { Database } from "@/lib/database.types";
 import { generateIsdocXml } from "@/lib/isdoc-generator";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,15 +26,21 @@ export async function GET(
     return NextResponse.json({ error: "Uživatel není přihlášen." }, { status: 401 });
   }
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  if (!access.canAccessFinance) {
+    return NextResponse.json({ error: "Nemáte oprávnění pro export faktur." }, { status: 403 });
+  }
+  const tenantUserId = access.tenantUserId;
+
   const invoiceId = params.id;
   const [{ data: invoice }, { data: items }, { data: settings }, { data: profile }] = await Promise.all([
     supabase
       .from("invoices")
       .select(
-        "id, invoice_number, issue_date, tax_point_date, due_date, payment_method, subtotal, tax_rate, tax_amount, total, notes, customer_dic, customer:customers(full_name, address, ico, dic, email, phone)"
+        "id, invoice_number, issue_date, tax_point_date, due_date, payment_method, subtotal, tax_rate, tax_amount, total, notes, customer_dic, supplier_snapshot, customer_snapshot, customer:customers(full_name, address, ico, dic, email, phone)"
       )
       .eq("id", invoiceId)
-      .eq("user_id", user.id)
+      .eq("user_id", tenantUserId)
       .maybeSingle(),
     supabase
       .from("invoice_items")
@@ -43,13 +50,13 @@ export async function GET(
       .order("id", { ascending: true }),
     supabase
       .from("business_settings")
-      .select("company_name, address, ico, dic, is_vat_payer, bank_account")
-      .eq("user_id", user.id)
+      .select("company_name, address, ico, dic, is_vat_payer, bank_account, registry_note")
+      .eq("user_id", tenantUserId)
       .maybeSingle(),
     supabase
       .from("profiles")
       .select("full_name, business_name, phone")
-      .eq("id", user.id)
+      .eq("id", tenantUserId)
       .maybeSingle(),
   ]);
 
@@ -70,6 +77,24 @@ export async function GET(
     total: number | null;
     notes: string | null;
     customer_dic: string | null;
+    supplier_snapshot?: {
+      name?: string | null;
+      address?: string | null;
+      ico?: string | null;
+      dic?: string | null;
+      bank_account?: string | null;
+      registry_note?: string | null;
+      phone?: string | null;
+      email?: string | null;
+    } | null;
+    customer_snapshot?: {
+      name?: string | null;
+      address?: string | null;
+      ico?: string | null;
+      dic?: string | null;
+      email?: string | null;
+      phone?: string | null;
+    } | null;
     customer: unknown;
   };
 
@@ -89,13 +114,16 @@ export async function GET(
     dic?: string | null;
     is_vat_payer?: boolean | null;
     bank_account?: string | null;
+    registry_note?: string | null;
   } | null;
 
   const profileRow = profile as { full_name?: string | null; business_name?: string | null; phone?: string | null } | null;
 
-  // Freeze VAT status per historical invoice (never mutate retroactively from live settings)
+  // Freeze VAT status and party identities from historical invoice snapshot when present
   const taxRate = Number(row.tax_rate ?? 0);
   const isVatPayer = taxRate > 0;
+  const supSnap = row.supplier_snapshot ?? null;
+  const custSnap = row.customer_snapshot ?? null;
 
   const xml = generateIsdocXml({
     id: row.id,
@@ -111,21 +139,27 @@ export async function GET(
     isVatPayer,
     notes: row.notes,
     supplier: {
-      name: settingsRow?.company_name ?? profileRow?.business_name ?? profileRow?.full_name ?? "Autoservis",
-      address: settingsRow?.address ?? null,
-      ico: settingsRow?.ico ?? null,
-      dic: isVatPayer ? settingsRow?.dic ?? null : null,
-      bankAccount: settingsRow?.bank_account ?? null,
-      email: user.email ?? null,
-      phone: profileRow?.phone ?? null,
+      name:
+        supSnap?.name ??
+        settingsRow?.company_name ??
+        profileRow?.business_name ??
+        profileRow?.full_name ??
+        "Autoservis",
+      address: supSnap?.address ?? settingsRow?.address ?? null,
+      ico: supSnap?.ico ?? settingsRow?.ico ?? null,
+      dic: isVatPayer ? (supSnap?.dic ?? settingsRow?.dic ?? null) : null,
+      registryNote: supSnap?.registry_note ?? settingsRow?.registry_note ?? null,
+      bankAccount: supSnap?.bank_account ?? settingsRow?.bank_account ?? null,
+      email: supSnap?.email ?? user.email ?? null,
+      phone: supSnap?.phone ?? profileRow?.phone ?? null,
     },
     customer: {
-      name: customer?.full_name ?? "Zákazník",
-      address: customer?.address ?? null,
-      ico: customer?.ico ?? null,
-      dic: row.customer_dic ?? customer?.dic ?? null,
-      email: customer?.email ?? null,
-      phone: customer?.phone ?? null,
+      name: custSnap?.name ?? customer?.full_name ?? "Zákazník",
+      address: custSnap?.address ?? customer?.address ?? null,
+      ico: custSnap?.ico ?? customer?.ico ?? null,
+      dic: custSnap?.dic ?? row.customer_dic ?? customer?.dic ?? null,
+      email: custSnap?.email ?? customer?.email ?? null,
+      phone: custSnap?.phone ?? customer?.phone ?? null,
     },
     items: ((items ?? []) as Array<{
       description: string;

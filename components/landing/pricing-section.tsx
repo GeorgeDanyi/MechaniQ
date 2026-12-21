@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Check, MessageSquare } from "lucide-react";
+import { SMS_FEATURE_ENABLED } from "@/lib/feature-flags";
 import { PRICING_PLANS, SMS_TOPUP_PACKS, TRIAL_DAYS, type BillingInterval } from "@/lib/pricing";
 
 const czkFormatter = new Intl.NumberFormat("cs-CZ");
@@ -130,35 +131,37 @@ export function PricingSection({ isAuthenticated }: { isAuthenticated: boolean }
           })}
         </div>
 
-        <div className="mt-10 rounded-2xl border border-slate-200 bg-white p-6">
-          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
-                <MessageSquare className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-semibold text-slate-900">
-                  Dobíjecí balíčky SMS kreditů bez expirace
-                </h3>
-                <p className="mt-0.5 text-sm text-slate-600">
-                  Kdykoliv potřebujete více SMS nad rámec tarifu (nebo u tarifu Solo), jedním kliknutím dobijete kredity.
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {SMS_TOPUP_PACKS.map((pack) => (
-                <div
-                  key={pack.id}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
-                >
-                  <span className="font-semibold text-slate-900">{pack.credits} SMS</span>
-                  <span className="mx-1.5 text-slate-400">·</span>
-                  <span className="font-medium text-brand-700">{czkFormatter.format(pack.priceCzk)} Kč</span>
+        {SMS_FEATURE_ENABLED ? (
+          <div className="mt-10 rounded-2xl border border-slate-200 bg-white p-6">
+            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
+                  <MessageSquare className="h-5 w-5" />
                 </div>
-              ))}
+                <div>
+                  <h3 className="text-base font-semibold text-slate-900">
+                    Dobíjecí balíčky SMS kreditů bez expirace
+                  </h3>
+                  <p className="mt-0.5 text-sm text-slate-600">
+                    Kdykoliv potřebujete více SMS nad rámec tarifu (nebo u tarifu Solo), jedním kliknutím dobijete kredity.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {SMS_TOPUP_PACKS.map((pack) => (
+                  <div
+                    key={pack.id}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                  >
+                    <span className="font-semibold text-slate-900">{pack.credits} SMS</span>
+                    <span className="mx-1.5 text-slate-400">·</span>
+                    <span className="font-medium text-brand-700">{czkFormatter.format(pack.priceCzk)} Kč</span>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
+        ) : null}
       </div>
     </section>
   );

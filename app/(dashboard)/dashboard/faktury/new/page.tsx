@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { InvoiceCreateContent } from "@/components/invoices/invoice-create-content";
 import type { Database } from "@/lib/database.types";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 function getSingle<T>(value: T | T[] | null) {
   if (!value) return null;
@@ -34,6 +35,12 @@ export default async function NewInvoicePage({
 
   if (!user) return null;
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  if (!access.canAccessFinance) {
+    redirect("/dashboard/zakazky");
+  }
+  const tenantId = access.tenantUserId;
+
   const workOrderIdRaw = searchParams?.work_order_id;
   const workOrderId = Array.isArray(workOrderIdRaw) ? workOrderIdRaw[0] : workOrderIdRaw;
 
@@ -42,18 +49,18 @@ export default async function NewInvoicePage({
       supabase
         .from("customers")
         .select("id, full_name, address, email, ico, dic, phone")
-        .eq("user_id", user.id)
+        .eq("user_id", tenantId)
         .order("full_name", { ascending: true }),
       supabase
         .from("business_settings")
         .select("company_name, address, ico, dic, is_vat_payer, default_due_days, bank_account, invoice_footer, logo_data_url")
-        .eq("user_id", user.id)
+        .eq("user_id", tenantId)
         .maybeSingle(),
-      supabase.from("profiles").select("full_name, phone").eq("id", user.id).maybeSingle(),
+      supabase.from("profiles").select("full_name, phone").eq("id", tenantId).maybeSingle(),
       supabase
         .from("price_list_items")
         .select("id, name, item_type, default_price")
-        .eq("user_id", user.id)
+        .eq("user_id", tenantId)
         .order("name", { ascending: true }),
     ]);
 
@@ -152,7 +159,7 @@ export default async function NewInvoicePage({
       "id, order_number, title, status, description, notes, customer:customers(id, full_name, address, email, ico, dic, phone), vehicle:vehicles(id, license_plate, make, model)"
     )
     .eq("id", workOrderId)
-    .eq("user_id", user.id)
+    .eq("user_id", tenantId)
     .maybeSingle();
   const workOrder = workOrderData as unknown as
     | {
@@ -193,16 +200,35 @@ export default async function NewInvoicePage({
     notFound();
   }
 
-  const { data: existingInvoiceData } = await supabase
-    .from("invoices")
-    .select("id")
-    .eq("work_order_id", workOrderId)
-    .eq("user_id", user.id)
-    .maybeSingle();
+  const [{ data: existingInvoiceData }, { data: existingBatchLink }] = await Promise.all([
+    supabase
+      .from("invoices")
+      .select("id")
+      .eq("work_order_id", workOrderId)
+      .eq("user_id", tenantId)
+      .maybeSingle(),
+    (supabase as unknown as {
+      from: (table: string) => {
+        select: (q: string) => {
+          eq: (c: string, v: string) => {
+            eq: (c: string, v: string) => {
+              maybeSingle: () => Promise<{ data: { invoice_id: string } | null }>;
+            };
+          };
+        };
+      };
+    })
+      .from("invoice_work_orders")
+      .select("invoice_id")
+      .eq("work_order_id", workOrderId)
+      .eq("user_id", tenantId)
+      .maybeSingle(),
+  ]);
   const existingInvoice = existingInvoiceData as { id: string } | null;
+  const linkedInvoiceId = existingInvoice?.id || existingBatchLink?.invoice_id || null;
 
-  if (existingInvoice?.id) {
-    redirect(`/dashboard/faktury/${existingInvoice.id}`);
+  if (linkedInvoiceId) {
+    redirect(`/dashboard/faktury/${linkedInvoiceId}`);
   }
 
   const [{ data: workOrderItems }, { data: settings }, { data: profile }, { data: priceListData }] = await Promise.all([
@@ -214,13 +240,13 @@ export default async function NewInvoicePage({
     supabase
       .from("business_settings")
       .select("company_name, address, ico, dic, is_vat_payer, default_due_days, bank_account, invoice_footer, logo_data_url")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .maybeSingle(),
-    supabase.from("profiles").select("full_name, phone").eq("id", user.id).maybeSingle(),
+    supabase.from("profiles").select("full_name, phone").eq("id", tenantId).maybeSingle(),
     supabase
       .from("price_list_items")
       .select("id, name, item_type, default_price")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("name", { ascending: true }),
   ]);
 

@@ -5,6 +5,7 @@ import { createServerActionClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
 import type { Database, InvoicePaymentMethod } from "@/lib/database.types";
 import { formatLicensePlate } from "@/lib/vehicle-format";
+import { assertWorkshopWriteAccess } from "@/lib/workshop-access";
 
 type CreateFleetBatchInvoiceInput = {
   customerId: string;
@@ -35,6 +36,12 @@ export async function createFleetBatchInvoice(
     return { success: false, error: "Uživatel není přihlášen." };
   }
 
+  const writeCheck = await assertWorkshopWriteAccess(supabase, user.id, "canAccessFinance");
+  if (!writeCheck.allowed) {
+    return { success: false, error: writeCheck.error };
+  }
+  const tenantUserId = writeCheck.access.tenantUserId;
+
   const uniqueOrderIds = Array.from(new Set(input.workOrderIds.map((id) => id.trim()).filter(Boolean)));
   if (!input.customerId || uniqueOrderIds.length === 0) {
     return { success: false, error: "Vyberte firemního zákazníka a alespoň jednu zakázku." };
@@ -44,31 +51,43 @@ export async function createFleetBatchInvoice(
     return { success: false, error: "Vyplňte datum vystavení a datum splatnosti." };
   }
 
-  const [{ data: customer }, { data: billing }, { data: orders }, { data: existingDirect }, { data: existingBatch }] =
+  const [
+    { data: customer },
+    { data: billing, error: billingError },
+    { data: profileRow },
+    { data: orders },
+    { data: existingDirect },
+    { data: existingBatch },
+  ] =
     await Promise.all([
       supabase
         .from("customers")
-        .select("id, full_name, dic")
+        .select("id, full_name, address, ico, dic, email, phone")
         .eq("id", input.customerId)
-        .eq("user_id", user.id)
+        .eq("user_id", tenantUserId)
         .maybeSingle(),
       supabase
         .from("business_settings")
-        .select("is_vat_payer, default_vat_rate")
-        .eq("user_id", user.id)
+        .select("company_name, address, ico, dic, is_vat_payer, default_vat_rate, bank_account, registry_note, invoice_footer")
+        .eq("user_id", tenantUserId)
+        .maybeSingle(),
+      supabase
+        .from("profiles")
+        .select("business_name, full_name, phone")
+        .eq("id", tenantUserId)
         .maybeSingle(),
       supabase
         .from("work_orders")
         .select(
           "id, order_number, title, total_price, customer_id, vehicle:vehicles(license_plate, make, model)"
         )
-        .eq("user_id", user.id)
+        .eq("user_id", tenantUserId)
         .eq("customer_id", input.customerId)
         .in("id", uniqueOrderIds),
       supabase
         .from("invoices")
         .select("work_order_id")
-        .eq("user_id", user.id)
+        .eq("user_id", tenantUserId)
         .in("work_order_id", uniqueOrderIds),
       (supabase as unknown as {
         from: (table: string) => {
@@ -81,9 +100,13 @@ export async function createFleetBatchInvoice(
       })
         .from("invoice_work_orders")
         .select("work_order_id")
-        .eq("user_id", user.id)
+        .eq("user_id", tenantUserId)
         .in("work_order_id", uniqueOrderIds),
     ]);
+
+  if (billingError) {
+    return { success: false, error: "Nepodařilo se načíst fakturační nastavení DPH." };
+  }
 
   if (!customer) {
     return { success: false, error: "Zákazník nebyl nalezen." };
@@ -190,8 +213,47 @@ export async function createFleetBatchInvoice(
     };
   }
 
-  const billingRow = billing as { is_vat_payer?: boolean | null; default_vat_rate?: number | null } | null;
+  const billingRow = billing as {
+    company_name?: string | null;
+    address?: string | null;
+    ico?: string | null;
+    dic?: string | null;
+    is_vat_payer?: boolean | null;
+    default_vat_rate?: number | null;
+    bank_account?: string | null;
+    registry_note?: string | null;
+    invoice_footer?: string | null;
+  } | null;
+  const profileData = profileRow as {
+    business_name?: string | null;
+    full_name?: string | null;
+    phone?: string | null;
+  } | null;
   const isVatPayer = Boolean(billingRow?.is_vat_payer);
+  const issuerName = billingRow?.company_name?.trim() || profileData?.business_name?.trim() || profileData?.full_name?.trim() || "";
+  const issuerAddress = billingRow?.address?.trim() || "";
+  const issuerIco = billingRow?.ico?.trim() || "";
+  const issuerDic = billingRow?.dic?.trim() || "";
+
+  if (!issuerName || !issuerAddress) {
+    return {
+      success: false,
+      error: "Před vystavením faktury doplňte v Nastavení -> Fakturace název firmy a sídlo dodavatele.",
+    };
+  }
+  if (isVatPayer && (!issuerIco || !issuerDic)) {
+    return {
+      success: false,
+      error: "Plátce DPH musí mít v Nastavení -> Fakturace vyplněné IČO i DIČ (§ 29 zákona o DPH).",
+    };
+  }
+  if (input.paymentMethod === "transfer" && !billingRow?.bank_account?.trim()) {
+    return {
+      success: false,
+      error: "Pro platbu převodem doplňte bankovní účet v Nastavení -> Fakturace.",
+    };
+  }
+
   const taxRate = isVatPayer ? Number(billingRow?.default_vat_rate ?? 21) : 0;
 
   const subtotal = Math.round(
@@ -200,16 +262,46 @@ export async function createFleetBatchInvoice(
   const taxAmount = isVatPayer ? Math.round(subtotal * (taxRate / 100) * 100) / 100 : 0;
   const total = Math.round((subtotal + taxAmount) * 100) / 100;
 
-  const customerRow = customer as { id: string; full_name: string; dic?: string | null };
+  const customerRow = customer as {
+    id: string;
+    full_name: string;
+    address?: string | null;
+    ico?: string | null;
+    dic?: string | null;
+    email?: string | null;
+    phone?: string | null;
+  };
   const autoNote = `Hromadná faktura za ${typedOrders.length} servisních zakázek (${typedOrders
     .map((o) => o.order_number)
     .filter(Boolean)
     .join(", ")}).`;
 
+  const supplierSnapshot = {
+    name: issuerName,
+    address: issuerAddress || null,
+    ico: issuerIco || null,
+    dic: isVatPayer ? issuerDic || null : null,
+    is_vat_payer: isVatPayer,
+    bank_account: billingRow?.bank_account?.trim() || null,
+    registry_note: billingRow?.registry_note?.trim() || null,
+    invoice_footer: billingRow?.invoice_footer?.trim() || null,
+    phone: profileData?.phone?.trim() || null,
+    email: user.email ?? null,
+  };
+
+  const customerSnapshot = {
+    name: customerRow.full_name?.trim() || "Neznámý zákazník",
+    address: customerRow.address?.trim() || null,
+    ico: customerRow.ico?.trim() || null,
+    dic: customerRow.dic?.trim() || null,
+    email: customerRow.email?.trim() || null,
+    phone: customerRow.phone?.trim() || null,
+  };
+
   const { data: createdInvoice, error: invoiceError } = await supabase
     .from("invoices")
     .insert({
-      user_id: user.id,
+      user_id: tenantUserId,
       customer_id: customerRow.id,
       work_order_id: null,
       issue_date: input.issueDate,
@@ -222,6 +314,8 @@ export async function createFleetBatchInvoice(
       total,
       payment_method: input.paymentMethod,
       customer_dic: customerRow.dic ?? null,
+      supplier_snapshot: supplierSnapshot,
+      customer_snapshot: customerSnapshot,
       notes: input.notes?.trim() ? `${input.notes.trim()}\n${autoNote}` : autoNote,
     } as never)
     .select("id")
@@ -245,14 +339,14 @@ export async function createFleetBatchInvoice(
   );
 
   if (itemsError) {
-    await supabase.from("invoices").delete().eq("id", invoiceId).eq("user_id", user.id);
+    await supabase.from("invoices").delete().eq("id", invoiceId).eq("user_id", tenantUserId);
     return { success: false, error: itemsError.message };
   }
 
-  // Link all work orders in invoice_work_orders & clear invoice_pending
-  await (supabase as unknown as {
+  // Link all work orders in invoice_work_orders & clear invoice_pending (roll back on conflict)
+  const { error: linkError } = await (supabase as unknown as {
     from: (table: string) => {
-      insert: (rows: Array<Record<string, unknown>>) => Promise<unknown>;
+      insert: (rows: Array<Record<string, unknown>>) => Promise<{ error: { code?: string; message?: string } | null }>;
     };
   })
     .from("invoice_work_orders")
@@ -260,15 +354,26 @@ export async function createFleetBatchInvoice(
       uniqueOrderIds.map((workOrderId) => ({
         invoice_id: invoiceId,
         work_order_id: workOrderId,
-        user_id: user.id,
+        user_id: tenantUserId,
       }))
     );
+
+  if (linkError) {
+    await supabase.from("invoices").delete().eq("id", invoiceId).eq("user_id", tenantUserId);
+    const isDuplicate = linkError.code === "23505";
+    return {
+      success: false,
+      error: isDuplicate
+        ? "Některá z vybraných zakázek byla mezitím již vyfakturována."
+        : "Nepodařilo se provázat zakázky s hromadnou fakturou.",
+    };
+  }
 
   await supabase
     .from("work_orders")
     .update({ invoice_pending: false } as never)
     .in("id", uniqueOrderIds)
-    .eq("user_id", user.id);
+    .eq("user_id", tenantUserId);
 
   revalidatePath("/dashboard/faktury");
   revalidatePath("/dashboard/zakazky");

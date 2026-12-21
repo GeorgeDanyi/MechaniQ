@@ -13,6 +13,7 @@ import {
   toCzechIban,
 } from "@/lib/czech-iban";
 import type { Database, InvoicePaymentMethod } from "@/lib/database.types";
+import { sanitizeRasterLogoDataUrl } from "@/lib/media-validation";
 import { formatLicensePlate } from "@/lib/vehicle-format";
 
 function getSingle<T>(value: T | T[] | null | undefined) {
@@ -77,7 +78,7 @@ export async function generateInvoicePdf(
     supabase
       .from("invoices")
       .select(
-        "id, invoice_number, issue_date, tax_point_date, due_date, status, subtotal, tax_rate, tax_amount, total, notes, payment_method, customer_dic, customer:customers(full_name, address, ico, dic), work_order:work_orders(order_number, intake_mileage, vehicle:vehicles(license_plate, make, model, mileage))"
+        "id, invoice_number, issue_date, tax_point_date, due_date, status, subtotal, tax_rate, tax_amount, total, notes, payment_method, customer_dic, supplier_snapshot, customer_snapshot, customer:customers(full_name, address, ico, dic), work_order:work_orders(order_number, intake_mileage, vehicle:vehicles(license_plate, make, model, mileage))"
       )
       .eq("id", invoiceId)
       .eq("user_id", userId)
@@ -91,7 +92,7 @@ export async function generateInvoicePdf(
     supabase.from("profiles").select("full_name, business_name, phone").eq("id", userId).maybeSingle(),
     supabase
       .from("business_settings")
-      .select("company_name, address, ico, dic, is_vat_payer, bank_account, invoice_footer, logo_data_url")
+      .select("company_name, address, ico, dic, is_vat_payer, bank_account, registry_note, invoice_footer, logo_data_url")
       .eq("user_id", userId)
       .maybeSingle(),
   ]);
@@ -118,6 +119,23 @@ export async function generateInvoicePdf(
     notes: string | null;
     payment_method: string | null;
     customer_dic: string | null;
+    supplier_snapshot?: {
+      name?: string | null;
+      address?: string | null;
+      ico?: string | null;
+      dic?: string | null;
+      bank_account?: string | null;
+      registry_note?: string | null;
+      invoice_footer?: string | null;
+      phone?: string | null;
+      email?: string | null;
+    } | null;
+    customer_snapshot?: {
+      name?: string | null;
+      address?: string | null;
+      ico?: string | null;
+      dic?: string | null;
+    } | null;
     customer: unknown;
     work_order: unknown;
   };
@@ -156,6 +174,7 @@ export async function generateInvoicePdf(
         dic?: string | null;
         is_vat_payer?: boolean | null;
         bank_account?: string | null;
+        registry_note?: string | null;
         invoice_footer?: string | null;
         logo_data_url?: string | null;
       }
@@ -169,8 +188,12 @@ export async function generateInvoicePdf(
     total_price: number | null;
   }>;
 
-  const issuerName = settings?.company_name || profile?.business_name || profile?.full_name || "Autoservis";
-  const iban = toCzechIban(settings?.bank_account);
+  const supSnap = invoice.supplier_snapshot ?? null;
+  const custSnap = invoice.customer_snapshot ?? null;
+  const issuerName =
+    supSnap?.name || settings?.company_name || profile?.business_name || profile?.full_name || "Autoservis";
+  const resolvedBankAccount = supSnap?.bank_account ?? settings?.bank_account ?? null;
+  const iban = toCzechIban(resolvedBankAccount);
 
   // Only render bank-transfer QR SPAYD when payment method is transfer and amount matches printed total
   const qrCodeDataUrl =
@@ -210,19 +233,20 @@ export async function generateInvoicePdf(
     notes: typeof invoice.notes === "string" && invoice.notes.trim() ? invoice.notes.trim() : null,
     issuer: {
       name: issuerName,
-      address: settings?.address ?? "",
-      ico: settings?.ico ?? "",
-      dic: settings?.dic ?? null,
-      phone: profile?.phone ?? null,
-      email: user?.email ?? null,
-      bankAccount: settings?.bank_account ?? null,
+      address: supSnap?.address ?? settings?.address ?? "",
+      ico: supSnap?.ico ?? settings?.ico ?? "",
+      dic: supSnap?.dic ?? settings?.dic ?? null,
+      registryNote: supSnap?.registry_note ?? settings?.registry_note ?? null,
+      phone: supSnap?.phone ?? profile?.phone ?? null,
+      email: supSnap?.email ?? user?.email ?? null,
+      bankAccount: resolvedBankAccount,
       iban,
     },
     customer: {
-      name: customer?.full_name ?? "Neznámý zákazník",
-      address: customer?.address ?? null,
-      ico: customer?.ico ?? null,
-      dic: invoice.customer_dic ?? customer?.dic ?? null,
+      name: custSnap?.name ?? customer?.full_name ?? "Neznámý zákazník",
+      address: custSnap?.address ?? customer?.address ?? null,
+      ico: custSnap?.ico ?? customer?.ico ?? null,
+      dic: custSnap?.dic ?? invoice.customer_dic ?? customer?.dic ?? null,
     },
     vehicleRef,
     items: invoiceItemsRows.map((item) => ({
@@ -233,8 +257,8 @@ export async function generateInvoicePdf(
       total_price: toNumber(item.total_price, 0),
     })),
     isVatPayer,
-    footerText: settings?.invoice_footer ?? null,
-    logoDataUrl: settings?.logo_data_url ?? null,
+    footerText: supSnap?.invoice_footer ?? settings?.invoice_footer ?? null,
+    logoDataUrl: sanitizeRasterLogoDataUrl(settings?.logo_data_url),
     qrCodeDataUrl,
   };
 

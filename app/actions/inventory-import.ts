@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createServerActionClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
 import type { Database } from "@/lib/database.types";
+import { assertWorkshopWriteAccess } from "@/lib/workshop-access";
 
 export type DeliveryNoteImportRow = {
   sku: string;
@@ -35,6 +36,12 @@ export async function importDeliveryNoteItems(input: {
     return { success: false, error: "Uživatel není přihlášen." };
   }
 
+  const writeCheck = await assertWorkshopWriteAccess(supabase, user.id);
+  if (!writeCheck.allowed) {
+    return { success: false, error: writeCheck.error };
+  }
+  const tenantUserId = writeCheck.access.tenantUserId;
+
   const validItems = (input.items ?? []).filter(
     (item) => item.name.trim().length > 0 && Number(item.quantity) > 0
   );
@@ -48,7 +55,7 @@ export async function importDeliveryNoteItems(input: {
   const { data: existingRows } = await supabase
     .from("inventory_items")
     .select("id, sku, name")
-    .eq("user_id", user.id);
+    .eq("user_id", tenantUserId);
 
   const bySku = new Map<string, string>();
   const byName = new Map<string, string>();
@@ -88,23 +95,37 @@ export async function importDeliveryNoteItems(input: {
         return { success: false, error: `Chyba aktualizace skladu (${cleanName}): ${rpcError.message}` };
       }
 
+      const updateFields: Record<string, unknown> = {
+        updated_at: new Date().toISOString(),
+      };
+      if (purchasePrice > 0) updateFields.purchase_price = purchasePrice;
+      if (salePrice > 0) updateFields.sale_price = salePrice;
+      if (supplier) updateFields.supplier = supplier;
+
       await supabase
         .from("inventory_items")
-        .update({
-          purchase_price: purchasePrice,
-          sale_price: salePrice,
-          ...(supplier ? { supplier } : {}),
-          updated_at: new Date().toISOString(),
-        } as never)
+        .update(updateFields as never)
         .eq("id", existingId)
-        .eq("user_id", user.id);
+        .eq("user_id", tenantUserId);
+
+      await (supabase as unknown as {
+        from: (t: string) => { insert: (v: Record<string, unknown>) => Promise<unknown> };
+      })
+        .from("inventory_movements")
+        .insert({
+          user_id: tenantUserId,
+          inventory_item_id: existingId,
+          delta: qty,
+          reason: "delivery_note_import",
+          note: supplier ? `Dodací list (${supplier})` : "Dodací list",
+        });
 
       updatedCount += 1;
     } else {
       const { data: inserted, error: insertError } = await supabase
         .from("inventory_items")
         .insert({
-          user_id: user.id,
+          user_id: tenantUserId,
           sku: cleanSku || null,
           name: cleanName,
           category: "other",
@@ -127,6 +148,17 @@ export async function importDeliveryNoteItems(input: {
       if (newId) {
         if (cleanSku) bySku.set(cleanSku.toLowerCase(), newId);
         byName.set(cleanName.toLowerCase(), newId);
+        await (supabase as unknown as {
+          from: (t: string) => { insert: (v: Record<string, unknown>) => Promise<unknown> };
+        })
+          .from("inventory_movements")
+          .insert({
+            user_id: tenantUserId,
+            inventory_item_id: newId,
+            delta: qty,
+            reason: "delivery_note_import",
+            note: supplier ? `Dodací list (${supplier})` : "Dodací list",
+          });
       }
       createdCount += 1;
     }

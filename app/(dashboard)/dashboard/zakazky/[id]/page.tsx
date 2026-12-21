@@ -6,8 +6,10 @@ import { WorkOrderDetailContent } from "@/components/work-orders/work-order-deta
 import type { ApprovalStatus, Database } from "@/lib/database.types";
 import type { DviInspectionItem, DviSeverity } from "@/lib/dvi-types";
 import { parseDamageMarkers } from "@/lib/intake-types";
+import { SMS_FEATURE_ENABLED } from "@/lib/feature-flags";
 import { resolveSignedPhotoUrl } from "@/lib/storage-photos";
 import { normalizeWorkOrderStatus, type WorkOrderStatus } from "@/lib/work-order-statuses";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +21,9 @@ export default async function Page({ params }: { params: { id: string } }) {
 
   if (!user) return null;
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  const tenantId = access.tenantUserId;
+
   const baseSelect =
     "id, customer_id, vehicle_id, order_number, title, description, status, assigned_to, estimated_completion, total_price, created_at, updated_at, pickup_scheduled_at, customer:customers(id, full_name, phone, email), vehicle:vehicles(id, license_plate, make, model, year, mileage)";
   const extendedSelect =
@@ -28,7 +33,7 @@ export default async function Page({ params }: { params: { id: string } }) {
     .from("work_orders")
     .select(extendedSelect)
     .eq("id", params.id)
-    .eq("user_id", user.id)
+    .eq("user_id", tenantId)
     .maybeSingle();
 
   if (orderResult.error && /column .* does not exist/i.test(orderResult.error.message)) {
@@ -36,7 +41,7 @@ export default async function Page({ params }: { params: { id: string } }) {
       .from("work_orders")
       .select(baseSelect)
       .eq("id", params.id)
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .maybeSingle();
   }
 
@@ -115,7 +120,9 @@ export default async function Page({ params }: { params: { id: string } }) {
     },
     { onConflict: "work_order_id,user_id" }
   );
-  await ensureDefaultSmsTemplates();
+  if (SMS_FEATURE_ENABLED && access.canManageTeam && !access.isReadOnly) {
+    await ensureDefaultSmsTemplates();
+  }
 
   const [
     { data: itemsData },
@@ -131,6 +138,7 @@ export default async function Page({ params }: { params: { id: string } }) {
     { data: mechanicsData },
     { data: smsTemplatesData },
     { data: profileRateData },
+    { data: batchInvoiceLinksData },
   ] =
     await Promise.all([
     supabase
@@ -151,29 +159,31 @@ export default async function Page({ params }: { params: { id: string } }) {
       .from("sms_log")
       .select("id, message, status, phone, created_at")
       .eq("work_order_id", orderRow.id)
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("created_at", { ascending: false }),
-    supabase
-      .from("invoices")
-      .select("id, invoice_number, status, total, issue_date, due_date")
-      .eq("work_order_id", params.id)
-      .eq("user_id", user.id)
-      .order("issue_date", { ascending: false }),
+    access.canAccessFinance
+      ? supabase
+          .from("invoices")
+          .select("id, invoice_number, status, total, issue_date, due_date")
+          .eq("work_order_id", params.id)
+          .eq("user_id", tenantId)
+          .order("issue_date", { ascending: false })
+      : Promise.resolve({ data: [] }),
     supabase
       .from("business_settings")
       .select("is_vat_payer")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .maybeSingle(),
     supabase
       .from("price_list_items")
       .select("id, name, item_type, default_price")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("name", { ascending: true }),
     (supabase as unknown as { from: (t: string) => { select: (s: string) => { eq: (c: string, v: string) => { eq: (c: string, v: string) => { order: (c: string, o: { ascending: boolean }) => Promise<{ data: unknown[] | null }> } } } } })
       .from("work_order_inspections")
       .select("id, work_order_id, category, item_name, severity, note, photo_url, estimated_price, sort_order, created_at")
       .eq("work_order_id", orderRow.id)
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("sort_order", { ascending: true }),
     supabase
       .from("work_order_photos")
@@ -183,30 +193,66 @@ export default async function Page({ params }: { params: { id: string } }) {
     supabase
       .from("inventory_items")
       .select("id, sku, name, unit, quantity, purchase_price, sale_price")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("name", { ascending: true }),
     supabase
       .from("mechanics")
       .select("id, name")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .order("name", { ascending: true }),
     supabase
       .from("sms_templates")
       .select("id, name, trigger, message, is_active")
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .eq("is_active", true)
       .order("name", { ascending: true }),
     supabase
       .from("profiles")
       .select("default_hourly_rate")
-      .eq("id", user.id)
+      .eq("id", tenantId)
       .maybeSingle(),
+    access.canAccessFinance
+      ? (supabase as unknown as {
+          from: (table: string) => {
+            select: (q: string) => {
+              eq: (c: string, v: string) => {
+                eq: (c: string, v: string) => Promise<{
+                  data: Array<{
+                    invoice:
+                      | {
+                          id: string;
+                          invoice_number: string | null;
+                          status: string;
+                          total: number | null;
+                          issue_date: string | null;
+                          due_date: string | null;
+                        }
+                      | Array<{
+                          id: string;
+                          invoice_number: string | null;
+                          status: string;
+                          total: number | null;
+                          issue_date: string | null;
+                          due_date: string | null;
+                        }>
+                      | null;
+                  }> | null;
+                }>;
+              };
+            };
+          };
+        })
+          .from("invoice_work_orders")
+          .select("invoice:invoices(id, invoice_number, status, total, issue_date, due_date)")
+          .eq("work_order_id", params.id)
+          .eq("user_id", tenantId)
+      : Promise.resolve({ data: [] }),
     ]);
 
   const initialInspections: DviInspectionItem[] = await Promise.all(
     ((inspectionsData ?? []) as Array<Record<string, unknown>>).map(async (row) => {
       const rawPhoto = row.photo_url ? String(row.photo_url) : null;
-      const signedPhoto = rawPhoto ? await resolveSignedPhotoUrl(supabase, rawPhoto) : null;
+      const signedPhoto = rawPhoto ? await resolveSignedPhotoUrl(supabase, rawPhoto, tenantId) : null;
       return {
         id: String(row.id ?? ""),
         work_order_id: String(row.work_order_id ?? orderRow.id),
@@ -227,7 +273,7 @@ export default async function Page({ params }: { params: { id: string } }) {
       ((photosData ?? []) as unknown as Array<Record<string, unknown>>).map(async (p) => {
         const storagePath = p.storage_path ? String(p.storage_path) : "";
         const directUrl = p.url ? String(p.url) : "";
-        const resolvedUrl = await resolveSignedPhotoUrl(supabase, storagePath || directUrl);
+        const resolvedUrl = await resolveSignedPhotoUrl(supabase, storagePath || directUrl, tenantId);
         return {
           id: String(p.id ?? ""),
           url: resolvedUrl,
@@ -312,7 +358,7 @@ export default async function Page({ params }: { params: { id: string } }) {
     created_at: String(entry.created_at ?? ""),
   }));
 
-  const invoices = ((invoicesData ?? []) as Array<Record<string, unknown>>).map((entry) => ({
+  const directInvoices = ((invoicesData ?? []) as Array<Record<string, unknown>>).map((entry) => ({
     id: String(entry.id ?? ""),
     invoice_number: entry.invoice_number ? String(entry.invoice_number) : null,
     status: String(entry.status ?? "draft"),
@@ -320,6 +366,19 @@ export default async function Page({ params }: { params: { id: string } }) {
     issue_date: entry.issue_date ? String(entry.issue_date) : null,
     due_date: entry.due_date ? String(entry.due_date) : null,
   }));
+  const seenInvoiceIds = new Set(directInvoices.map((inv) => inv.id));
+  const batchInvoices = (batchInvoiceLinksData ?? [])
+    .map((row) => (Array.isArray(row.invoice) ? row.invoice[0] : row.invoice))
+    .filter((inv): inv is NonNullable<typeof inv> => Boolean(inv?.id && !seenInvoiceIds.has(inv.id)))
+    .map((inv) => ({
+      id: inv.id,
+      invoice_number: inv.invoice_number,
+      status: inv.status,
+      total: Number(inv.total ?? 0),
+      issue_date: inv.issue_date,
+      due_date: inv.due_date,
+    }));
+  const invoices = [...directInvoices, ...batchInvoices];
 
   const inventoryItems = ((inventoryData ?? []) as Array<{
     id: string;
@@ -364,6 +423,8 @@ export default async function Page({ params }: { params: { id: string } }) {
       timeline={timeline}
       initialNotes={notes}
       currentUserId={user.id}
+      tenantUserId={tenantId}
+      canAccessFinance={access.canAccessFinance}
       smsLogs={smsLogs}
       invoices={invoices}
       isVatPayer={isVatPayer}

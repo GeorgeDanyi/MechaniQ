@@ -6,6 +6,10 @@ import { Camera, Loader2, Trash2, Upload, ZoomIn } from "lucide-react";
 import Lightbox from "yet-another-react-lightbox";
 import "yet-another-react-lightbox/styles.css";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  ALLOWED_WORK_ORDER_PHOTO_MIMES,
+  MAX_WORK_ORDER_PHOTO_BYTES,
+} from "@/lib/media-validation";
 import { extractWorkOrderPhotoPath, resolveSignedPhotoUrl } from "@/lib/storage-photos";
 import { createSupabaseBrowserClient } from "@/lib/supabase";
 import { toastError, toastSuccess } from "@/lib/toast";
@@ -24,10 +28,10 @@ type WorkOrderPhoto = {
 
 type WorkOrderPhotosProps = {
   workOrderId: string;
+  tenantUserId?: string;
 };
 
 const MAX_PHOTOS = 20;
-const MAX_SIZE_BYTES = 5 * 1024 * 1024;
 
 const PHASE_LABELS: Record<PhotoPhase, string> = {
   prijem: "Příjem",
@@ -59,7 +63,7 @@ function extractStoragePath(photoUrl: string) {
   return decodeURIComponent(encodedPath);
 }
 
-export function WorkOrderPhotos({ workOrderId }: WorkOrderPhotosProps) {
+export function WorkOrderPhotos({ workOrderId, tenantUserId: propTenantUserId }: WorkOrderPhotosProps) {
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [photos, setPhotos] = useState<WorkOrderPhoto[]>([]);
@@ -81,12 +85,17 @@ export function WorkOrderPhotos({ workOrderId }: WorkOrderPhotosProps) {
       return;
     }
 
+    const {
+      data: { user: currentUser },
+    } = await supabase.auth.getUser();
+    const tenantUserId = propTenantUserId || currentUser?.id || "";
+
     const mapped = (
       await Promise.all(
         ((data ?? []) as Array<Record<string, unknown>>).map(async (item) => {
           const storagePath = String(item.storage_path ?? "") || extractStoragePath(String(item.url ?? "")) || "";
           const directUrl = item.url ? String(item.url) : "";
-          const resolvedUrl = await resolveSignedPhotoUrl(supabase, storagePath || directUrl);
+          const resolvedUrl = await resolveSignedPhotoUrl(supabase, storagePath || directUrl, tenantUserId);
           const rawPhase = item.phase ? String(item.phase) : "";
           const rawType = item.photo_type ? String(item.photo_type) : "";
           const phase: PhotoPhase =
@@ -137,16 +146,17 @@ export function WorkOrderPhotos({ workOrderId }: WorkOrderPhotosProps) {
     let uploadedCount = 0;
     try {
       for (const file of files) {
-        if (!file.type.startsWith("image/")) {
-          toastError(`Soubor ${file.name} není obrázek.`);
+        if (!ALLOWED_WORK_ORDER_PHOTO_MIMES.has(file.type.toLowerCase())) {
+          toastError(`Soubor ${file.name} nemá povolený formát (povoleno: JPG, PNG, WebP, HEIC).`);
           continue;
         }
-        if (file.size > MAX_SIZE_BYTES) {
+        if (file.size > MAX_WORK_ORDER_PHOTO_BYTES) {
           toastError(`Soubor ${file.name} překračuje limit 5 MB.`);
           continue;
         }
 
-        const storagePath = `${user.id}/${workOrderId}/${Date.now()}-${sanitizeFilename(file.name)}`;
+        const folderUserId = propTenantUserId || user.id;
+        const storagePath = `${folderUserId}/${workOrderId}/${Date.now()}-${sanitizeFilename(file.name)}`;
         const { error: uploadError } = await supabase.storage.from("work-order-photos").upload(storagePath, file, {
           upsert: false,
         });

@@ -1,6 +1,7 @@
 import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { SMS_FEATURE_ENABLED } from "@/lib/feature-flags";
 import { hasSmsPlanAccess, sendSMS } from "@/lib/sms";
 import type { Database } from "@/lib/database.types";
 
@@ -12,6 +13,13 @@ type ConfirmSendPayload = {
 };
 
 export async function POST(request: Request) {
+  if (!SMS_FEATURE_ENABLED) {
+    return NextResponse.json(
+      { success: false, error: "SMS modul je dočasně pozastaven. Použijte E-mail nebo WhatsApp." },
+      { status: 503 }
+    );
+  }
+
   const supabase = createRouteHandlerClient<Database>({ cookies });
   const {
     data: { user },

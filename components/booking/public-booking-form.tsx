@@ -25,9 +25,11 @@ function getTomorrowIso(): string {
 export function PublicBookingForm({
   slug,
   serviceName,
+  serviceIco,
 }: {
   slug: string;
   serviceName: string;
+  serviceIco?: string | null;
 }) {
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -269,6 +271,17 @@ export function PublicBookingForm({
           {error}
         </p>
       ) : null}
+
+      <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-600">
+        Odesláním rezervace berete na vědomí, že{" "}
+        <strong>
+          {serviceName}
+          {serviceIco ? ` (IČO: ${serviceIco})` : ""}
+        </strong>{" "}
+        jako správce zpracovává vaše kontaktní údaje a údaje o vozidle za účelem vyřízení objednávky a
+        kontaktování ohledně termínu opravy (čl. 6 odst. 1 písm. b) GDPR). K marketingovým připomínkám nebudete
+        automaticky přihlášeni.
+      </p>
 
       <button
         type="submit"

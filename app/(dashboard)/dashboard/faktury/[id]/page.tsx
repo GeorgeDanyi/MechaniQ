@@ -1,8 +1,9 @@
 import { createServerComponentClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { InvoiceDetailContent } from "@/components/invoices/invoice-detail-content";
 import type { Database } from "@/lib/database.types";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 function getSingle<T>(value: T | T[] | null) {
   if (!value) return null;
@@ -21,16 +22,22 @@ export default async function FakturaDetailPage({
 
   if (!user) return null;
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  if (!access.canAccessFinance) {
+    redirect("/dashboard/zakazky");
+  }
+  const tenantId = access.tenantUserId;
+
   const invoiceId = params.id;
 
   const [{ data: invoice }, { data: items }, { data: settings }, { data: profile }] = await Promise.all([
     supabase
       .from("invoices")
       .select(
-        "id, invoice_number, issue_date, tax_point_date, due_date, status, subtotal, tax_rate, tax_amount, total, notes, payment_method, paid_at, customer_dic, customer:customers(full_name, address, ico, dic), work_order_id"
+        "id, invoice_number, issue_date, tax_point_date, due_date, status, subtotal, tax_rate, tax_amount, total, notes, payment_method, paid_at, customer_dic, supplier_snapshot, customer_snapshot, customer:customers(full_name, address, ico, dic), work_order_id"
       )
       .eq("id", invoiceId)
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .maybeSingle(),
     supabase
       .from("invoice_items")
@@ -40,10 +47,10 @@ export default async function FakturaDetailPage({
       .order("id", { ascending: true }),
     supabase
       .from("business_settings")
-      .select("company_name, address, ico, dic, is_vat_payer, bank_account, invoice_footer")
-      .eq("user_id", user.id)
+      .select("company_name, address, ico, dic, is_vat_payer, bank_account, registry_note, invoice_footer")
+      .eq("user_id", tenantId)
       .maybeSingle(),
-    supabase.from("profiles").select("full_name, phone").eq("id", user.id).maybeSingle(),
+    supabase.from("profiles").select("full_name, phone").eq("id", tenantId).maybeSingle(),
   ]);
 
   if (!invoice) {
@@ -65,6 +72,23 @@ export default async function FakturaDetailPage({
     payment_method: "cash" | "card" | "transfer" | null;
     paid_at: string | null;
     customer_dic: string | null;
+    supplier_snapshot?: {
+      name?: string | null;
+      address?: string | null;
+      ico?: string | null;
+      dic?: string | null;
+      bank_account?: string | null;
+      registry_note?: string | null;
+      invoice_footer?: string | null;
+      phone?: string | null;
+      email?: string | null;
+    } | null;
+    customer_snapshot?: {
+      name?: string | null;
+      address?: string | null;
+      ico?: string | null;
+      dic?: string | null;
+    } | null;
     work_order_id: string | null;
     customer: unknown;
   };
@@ -107,10 +131,12 @@ export default async function FakturaDetailPage({
       .from("work_orders")
       .select("customer_notes")
       .eq("id", invoiceRow.work_order_id)
-      .eq("user_id", user.id)
+      .eq("user_id", tenantId)
       .maybeSingle();
     workOrderCustomerNote = (workOrder as { customer_notes?: string | null } | null)?.customer_notes ?? null;
   }
+  const supSnap = invoiceRow.supplier_snapshot ?? null;
+  const custSnap = invoiceRow.customer_snapshot ?? null;
   const invoiceDetail = {
     id: invoiceRow.id,
     invoice_number: invoiceRow.invoice_number,
@@ -125,18 +151,18 @@ export default async function FakturaDetailPage({
     notes: invoiceRow.notes,
     payment_method: invoiceRow.payment_method,
     paid_at: invoiceRow.paid_at,
-    customer_name: customer?.full_name ?? "Neznámý zákazník",
-    customer_address: customer?.address ?? null,
-    customer_ico: customer?.ico ?? null,
-    customer_dic: invoiceRow.customer_dic ?? customer?.dic ?? null,
-    issuer_name: settingsRow?.company_name ?? profileRow?.full_name ?? "Autoservis",
-    issuer_address: settingsRow?.address ?? null,
-    issuer_ico: settingsRow?.ico ?? null,
-    issuer_dic: settingsRow?.dic ?? null,
-    issuer_phone: profileRow?.phone ?? null,
-    issuer_email: user.email ?? null,
-    issuer_bank_account: settingsRow?.bank_account ?? null,
-    issuer_footer: settingsRow?.invoice_footer ?? null,
+    customer_name: custSnap?.name ?? customer?.full_name ?? "Neznámý zákazník",
+    customer_address: custSnap?.address ?? customer?.address ?? null,
+    customer_ico: custSnap?.ico ?? customer?.ico ?? null,
+    customer_dic: custSnap?.dic ?? invoiceRow.customer_dic ?? customer?.dic ?? null,
+    issuer_name: supSnap?.name ?? settingsRow?.company_name ?? profileRow?.full_name ?? "Autoservis",
+    issuer_address: supSnap?.address ?? settingsRow?.address ?? null,
+    issuer_ico: supSnap?.ico ?? settingsRow?.ico ?? null,
+    issuer_dic: supSnap?.dic ?? settingsRow?.dic ?? null,
+    issuer_phone: supSnap?.phone ?? profileRow?.phone ?? null,
+    issuer_email: supSnap?.email ?? user.email ?? null,
+    issuer_bank_account: supSnap?.bank_account ?? settingsRow?.bank_account ?? null,
+    issuer_footer: supSnap?.invoice_footer ?? settingsRow?.invoice_footer ?? null,
     // Freeze historical VAT status from the saved invoice's tax_rate
     issuer_is_vat_payer: Number(invoiceRow.tax_rate ?? 0) > 0,
   };

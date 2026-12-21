@@ -3,7 +3,8 @@
 import { createServerActionClient } from "@supabase/auth-helpers-nextjs";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { TRIAL_DAYS, TRIAL_SMS_BONUS } from "@/lib/pricing";
+import { LEGAL_OPERATOR } from "@/lib/legal-config";
+import { TRIAL_DAYS } from "@/lib/pricing";
 import { getAppBaseUrl } from "@/lib/stripe";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 
@@ -67,6 +68,11 @@ export async function registerAction(formData: FormData): Promise<AuthActionResu
   const password = String(formData.get("password") ?? "");
   const confirmPassword = String(formData.get("confirm_password") ?? "");
   const acceptedTerms = String(formData.get("accept_terms") ?? "") === "true";
+  const rawNext = String(formData.get("next") ?? "/dashboard").trim();
+  const safeNext =
+    rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.includes("\\")
+      ? rawNext
+      : "/dashboard";
 
   if (!fullName || !businessName || !email || !password || !confirmPassword) {
     return { success: false, error: "Vyplňte všechna povinná pole." };
@@ -94,7 +100,7 @@ export async function registerAction(formData: FormData): Promise<AuthActionResu
       email,
       password,
       options: {
-        emailRedirectTo: `${baseUrl}/auth/callback?next=/dashboard`,
+        emailRedirectTo: `${baseUrl}/auth/callback?next=${encodeURIComponent(safeNext)}`,
         data: {
           full_name: fullName,
           business_name: businessName,
@@ -118,6 +124,14 @@ export async function registerAction(formData: FormData): Promise<AuthActionResu
       return { success: false, error: "Registrace se nezdařila. Zkuste to prosím znovu." };
     }
 
+    // Supabase returns an obfuscated user with empty identities when email already exists and confirmation is enabled
+    if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      return {
+        success: false,
+        error: "Účet s tímto emailem již existuje. Přihlaste se nebo použijte obnovu hesla.",
+      };
+    }
+
     const now = new Date();
     const trialEnds = new Date(now.getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000);
     const adminSupabase = createSupabaseServerClient();
@@ -132,25 +146,53 @@ export async function registerAction(formData: FormData): Promise<AuthActionResu
         trial_ends_at: trialEnds.toISOString(),
         terms_accepted_at: now.toISOString(),
       } as never,
-      { onConflict: "id" }
+      { onConflict: "id", ignoreDuplicates: true }
     );
 
     if (profileError) {
       return { success: false, error: "Registrace se nezdařila. Zkuste to prosím znovu." };
     }
 
-    // Grant starter trial SMS credits idempotently so new workshops can test SMS immediately
-    if (TRIAL_SMS_BONUS > 0) {
-      await (adminSupabase as unknown as {
-        rpc: (fn: string, params: Record<string, unknown>) => Promise<unknown>;
-      }).rpc("adjust_sms_credits_atomic", {
-        p_user_id: data.user.id,
-        p_delta: TRIAL_SMS_BONUS,
-        p_reason: "trial_bonus",
-        p_reference_id: `trial-${data.user.id}`,
-        p_note: `Uvítací bonus ${TRIAL_SMS_BONUS} SMS kreditů ke zkušebnímu období`,
-      });
-    }
+    // Record immutable audit trail of VOP / DPA / Privacy acceptance (GDPR Art. 28 & evidence of consent)
+    const reqHeaders = headers();
+    const forwardedFor = reqHeaders.get("x-forwarded-for");
+    const clientIp =
+      forwardedFor?.split(",")[0]?.trim() || reqHeaders.get("x-real-ip")?.trim() || null;
+    const userAgent = reqHeaders.get("user-agent")?.slice(0, 500) || null;
+    const acceptedAtIso = now.toISOString();
+
+    await (adminSupabase as unknown as {
+      from: (table: string) => {
+        insert: (rows: Array<Record<string, unknown>>) => Promise<unknown>;
+      };
+    })
+      .from("legal_acceptances")
+      .insert([
+        {
+          user_id: data.user.id,
+          document_type: "vop",
+          document_version: LEGAL_OPERATOR.vopVersion,
+          accepted_at: acceptedAtIso,
+          ip_address: clientIp,
+          user_agent: userAgent,
+        },
+        {
+          user_id: data.user.id,
+          document_type: "dpa",
+          document_version: LEGAL_OPERATOR.dpaVersion,
+          accepted_at: acceptedAtIso,
+          ip_address: clientIp,
+          user_agent: userAgent,
+        },
+        {
+          user_id: data.user.id,
+          document_type: "privacy",
+          document_version: LEGAL_OPERATOR.privacyVersion,
+          accepted_at: acceptedAtIso,
+          ip_address: clientIp,
+          user_agent: userAgent,
+        },
+      ]);
 
     return {
       success: true,

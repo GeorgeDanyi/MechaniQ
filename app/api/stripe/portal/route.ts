@@ -2,10 +2,17 @@ import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import type { Database } from "@/lib/database.types";
+import { assertSameOrigin } from "@/lib/rate-limit";
 import { getAppBaseUrl, getStripeClient, isStripeConfigured } from "@/lib/stripe";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 export async function POST(request: Request) {
+  const originCheck = assertSameOrigin(request);
+  if (!originCheck.ok) {
+    return NextResponse.json({ error: originCheck.error }, { status: 403 });
+  }
+
   if (!isStripeConfigured()) {
     return NextResponse.json(
       {
@@ -24,6 +31,14 @@ export async function POST(request: Request) {
 
   if (authError || !user) {
     return NextResponse.json({ error: "Uživatel není přihlášen." }, { status: 401 });
+  }
+
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  if (!access.canManageBilling) {
+    return NextResponse.json(
+      { error: "Platební portál může otevřít pouze majitel servisu." },
+      { status: 403 }
+    );
   }
 
   const admin = createSupabaseAdminClient();

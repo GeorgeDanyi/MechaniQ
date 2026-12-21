@@ -20,6 +20,7 @@ import {
   type SmsCreditTransactionItem,
 } from "@/components/settings/billing-and-gdpr-section";
 import { TeamAndBookingSection } from "@/components/settings/team-and-booking-section";
+import { SMS_FEATURE_ENABLED } from "@/lib/feature-flags";
 import { toastError, toastSuccess } from "@/lib/toast";
 
 type MechanicItem = { id: string; name: string; is_me: boolean };
@@ -574,15 +575,17 @@ export function SettingsPageContent({
         </div>
       </article>
 
-      <article className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-lg font-semibold text-slate-900">SMS</h2>
-        <p className="mt-1 text-sm text-slate-600">Šablony a automatizace SMS jsou na samostatné stránce.</p>
-        <div className="mt-3">
-          <Button asChild variant="outline">
-            <Link href="/dashboard/nastaveni/sms">Otevřít SMS nastavení</Link>
-          </Button>
-        </div>
-      </article>
+      {SMS_FEATURE_ENABLED ? (
+        <article className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="text-lg font-semibold text-slate-900">SMS</h2>
+          <p className="mt-1 text-sm text-slate-600">Šablony a automatizace SMS jsou na samostatné stránce.</p>
+          <div className="mt-3">
+            <Button asChild variant="outline">
+              <Link href="/dashboard/nastaveni/sms">Otevřít SMS nastavení</Link>
+            </Button>
+          </div>
+        </article>
+      ) : null}
 
       <TeamAndBookingSection
         initialMembers={teamMembers}

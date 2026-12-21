@@ -727,6 +727,7 @@ export type Database = {
           ico: string | null;
           dic: string | null;
           is_vat_payer: boolean;
+          default_vat_rate?: number;
           default_due_days: number;
           bank_account: string | null;
           invoice_footer: string | null;
@@ -742,6 +743,7 @@ export type Database = {
           ico?: string | null;
           dic?: string | null;
           is_vat_payer?: boolean;
+          default_vat_rate?: number;
           default_due_days?: number;
           bank_account?: string | null;
           invoice_footer?: string | null;
@@ -757,6 +759,7 @@ export type Database = {
           ico?: string | null;
           dic?: string | null;
           is_vat_payer?: boolean;
+          default_vat_rate?: number;
           default_due_days?: number;
           bank_account?: string | null;
           invoice_footer?: string | null;

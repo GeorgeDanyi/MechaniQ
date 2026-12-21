@@ -482,6 +482,12 @@ export function VehicleIntakeInspection({
             ) : null}
           </div>
 
+          <p className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-600">
+            Svým podpisem zákazník potvrzuje předání vozidla do opravy, souhlasí se zapsaným stavem tachometru,
+            paliva a karoserie a bere na vědomí, že servis zpracovává jeho kontaktní a identifikační údaje za
+            účelem plnění zakázky a zákonné evidence (čl. 6 odst. 1 písm. b) a c) GDPR).
+          </p>
+
           {!isEditingSignature && signatureDataUrl ? (
             <div className="space-y-2">
               <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-white p-3">

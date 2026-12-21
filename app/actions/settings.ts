@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { createServerActionClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
 import type { Database } from "@/lib/database.types";
+import { isSafeRasterLogoDataUrl, sanitizeWebsiteUrl } from "@/lib/media-validation";
+import { assertWorkshopWriteAccess } from "@/lib/workshop-access";
 
 export type SettingsActionResult<T = undefined> = {
   success: boolean;
@@ -29,7 +31,12 @@ async function getAuthenticatedContext() {
     return { supabase, user: null as typeof user | null, userId: null as string | null, error: "Uživatel není přihlášen." };
   }
 
-  return { supabase, user, userId: user.id, error: null as string | null };
+  const check = await assertWorkshopWriteAccess(supabase, user.id, "canManageTeam");
+  if (!check.allowed) {
+    return { supabase, user: null as typeof user | null, userId: null as string | null, error: check.error };
+  }
+
+  return { supabase, user, userId: check.access.tenantUserId, error: null as string | null };
 }
 
 function normalizeOptional(value: FormDataEntryValue | null) {
@@ -47,13 +54,27 @@ export async function saveProfileAndServiceSettings(formData: FormData): Promise
     return { success: false, error: "Jméno majitele a email jsou povinné." };
   }
 
+  const rawLogo = normalizeOptional(formData.get("service_logo_data_url"));
+  if (rawLogo && !isSafeRasterLogoDataUrl(rawLogo)) {
+    return {
+      success: false,
+      error: "Logo musí být obrázek PNG nebo JPG (max. 750 KB).",
+    };
+  }
+
+  const rawWebsite = normalizeOptional(formData.get("service_website"));
+  const safeWebsite = rawWebsite ? sanitizeWebsiteUrl(rawWebsite) : null;
+  if (rawWebsite && !safeWebsite) {
+    return { success: false, error: "Webová adresa musí být platný odkaz http:// nebo https://." };
+  }
+
   const updates: Database["public"]["Tables"]["profiles"]["Update"] = {
     full_name: fullName,
     business_name: normalizeOptional(formData.get("business_name")),
     phone: normalizeOptional(formData.get("phone")),
     service_address: normalizeOptional(formData.get("service_address")),
-    service_website: normalizeOptional(formData.get("service_website")),
-    service_logo_data_url: normalizeOptional(formData.get("service_logo_data_url")),
+    service_website: safeWebsite,
+    service_logo_data_url: rawLogo,
   };
 
   const { error: profileError } = await supabase.from("profiles").update(updates as never).eq("id", userId);

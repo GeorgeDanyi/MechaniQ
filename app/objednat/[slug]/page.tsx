@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { MapPin, Phone, Wrench } from "lucide-react";
 import { PublicBookingForm } from "@/components/booking/public-booking-form";
+import { sanitizeRasterLogoDataUrl } from "@/lib/media-validation";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 const WEEKDAY_NAMES: Record<number, string> = {
@@ -16,7 +17,7 @@ const WEEKDAY_NAMES: Record<number, string> = {
 
 export default async function PublicBookingPage({ params }: { params: { slug: string } }) {
   const slug = (params.slug ?? "").trim().toLowerCase();
-  if (!slug) notFound();
+  if (!slug || !/^[a-z0-9-]+$/.test(slug)) notFound();
 
   const admin = createSupabaseAdminClient();
   const { data: profileData } = await admin
@@ -24,7 +25,7 @@ export default async function PublicBookingPage({ params }: { params: { slug: st
     .select(
       "id, business_name, full_name, phone, service_address, service_logo_data_url, booking_enabled, booking_intro, booking_slug"
     )
-    .ilike("booking_slug", slug)
+    .eq("booking_slug", slug)
     .maybeSingle();
 
   const profile = profileData as {
@@ -43,11 +44,26 @@ export default async function PublicBookingPage({ params }: { params: { slug: st
     notFound();
   }
 
-  const { data: hoursData } = await admin
-    .from("working_hours")
-    .select("weekday, is_closed, opens_at, closes_at")
-    .eq("user_id", profile.id)
-    .order("weekday", { ascending: true });
+  const [{ data: hoursData }, { data: billingData }] = await Promise.all([
+    admin
+      .from("working_hours")
+      .select("weekday, is_closed, opens_at, closes_at")
+      .eq("user_id", profile.id)
+      .order("weekday", { ascending: true }),
+    admin
+      .from("business_settings")
+      .select("company_name, address, ico, dic, registry_note")
+      .eq("user_id", profile.id)
+      .maybeSingle(),
+  ]);
+
+  const billing = billingData as {
+    company_name?: string | null;
+    address?: string | null;
+    ico?: string | null;
+    dic?: string | null;
+    registry_note?: string | null;
+  } | null;
 
   const workingHours = (hoursData ?? []) as Array<{
     weekday: number;
@@ -56,7 +72,9 @@ export default async function PublicBookingPage({ params }: { params: { slug: st
     closes_at: string | null;
   }>;
 
-  const serviceName = profile.business_name || profile.full_name || "Autoservis";
+  const serviceName = billing?.company_name || profile.business_name || profile.full_name || "Autoservis";
+  const serviceAddress = billing?.address || profile.service_address || null;
+  const safeLogoUrl = sanitizeRasterLogoDataUrl(profile.service_logo_data_url);
 
   return (
     <div className="min-h-screen bg-slate-50 px-4 py-10 text-slate-900">
@@ -64,10 +82,10 @@ export default async function PublicBookingPage({ params }: { params: { slug: st
         <header className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
-              {profile.service_logo_data_url ? (
+              {safeLogoUrl ? (
                 /* eslint-disable-next-line @next/next/no-img-element */
                 <img
-                  src={profile.service_logo_data_url}
+                  src={safeLogoUrl}
                   alt={serviceName}
                   className="h-12 w-12 rounded-xl border border-slate-200 object-contain p-1"
                 />
@@ -85,10 +103,10 @@ export default async function PublicBookingPage({ params }: { params: { slug: st
             </div>
 
             <div className="space-y-1 text-right text-xs text-slate-600">
-              {profile.service_address ? (
+              {serviceAddress ? (
                 <p className="inline-flex items-center gap-1.5">
                   <MapPin className="h-3.5 w-3.5 text-slate-400" />
-                  <span>{profile.service_address}</span>
+                  <span>{serviceAddress}</span>
                 </p>
               ) : null}
               {profile.phone ? (
@@ -124,14 +142,32 @@ export default async function PublicBookingPage({ params }: { params: { slug: st
         </header>
 
         <main className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-          <PublicBookingForm slug={profile.booking_slug || slug} serviceName={serviceName} />
+          <PublicBookingForm
+            slug={profile.booking_slug || slug}
+            serviceName={serviceName}
+            serviceIco={billing?.ico ?? null}
+          />
         </main>
 
-        <footer className="text-center text-xs text-slate-500">
-          Online rezervace pohání{" "}
-          <Link href="/" className="font-semibold text-brand-600 hover:underline">
-            MechaniQ
-          </Link>
+        <footer className="space-y-1 text-center text-xs text-slate-500">
+          {billing?.ico || billing?.registry_note ? (
+            <p>
+              {[
+                serviceName,
+                billing?.ico ? `IČO: ${billing.ico}` : null,
+                billing?.dic ? `DIČ: ${billing.dic}` : null,
+                billing?.registry_note || null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          ) : null}
+          <p>
+            Online rezervace pohání{" "}
+            <Link href="/" className="font-semibold text-brand-600 hover:underline">
+              MechaniQ
+            </Link>
+          </p>
         </footer>
       </div>
     </div>

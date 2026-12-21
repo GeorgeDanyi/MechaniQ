@@ -9,7 +9,10 @@ import type { Database } from "@/lib/database.types";
 import { escapeHtml, sanitizeEmailDisplayName } from "@/lib/html-escape";
 import { getAppBaseUrl } from "@/lib/stripe";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
-import type { WorkshopRole } from "@/lib/workshop-access";
+import {
+  assertWorkshopWriteAccess,
+  type WorkshopRole,
+} from "@/lib/workshop-access";
 
 export type WorkshopMemberItem = {
   id: string;
@@ -59,6 +62,34 @@ export async function inviteWorkshopMember(input: {
 }): Promise<TeamActionResult<WorkshopMemberItem>> {
   const { supabase, user, error: authError } = await getAuth();
   if (!user) return { success: false, error: authError ?? "Uživatel není přihlášen." };
+
+  const writeCheck = await assertWorkshopWriteAccess(supabase, user.id, "canManageTeam");
+  if (!writeCheck.allowed) return { success: false, error: writeCheck.error };
+
+  const plan = writeCheck.access.plan;
+  const maxMembers =
+    plan === "pro" || plan === "enterprise" ? 100 : plan === "dilna" || plan === "business" ? 5 : plan === "solo" ? 0 : 5;
+
+  const { count: currentMembersCount } = await (supabase as unknown as {
+    from: (table: string) => {
+      select: (q: string, opts: { count: "exact"; head: boolean }) => {
+        eq: (c: string, v: string) => Promise<{ count: number | null }>;
+      };
+    };
+  })
+    .from("workshop_members")
+    .select("id", { count: "exact", head: true })
+    .eq("owner_id", user.id);
+
+  if ((currentMembersCount ?? 0) >= maxMembers) {
+    return {
+      success: false,
+      error:
+        maxMembers === 0
+          ? "Tarif Solo je pro 1 mechanika. Pro přidání kolegů přejděte na tarif Dílna nebo Pro."
+          : `Dosáhli jste limitu ${maxMembers} členů týmu pro váš aktuální tarif. Pro neomezený tým přejděte na tarif Pro.`,
+    };
+  }
 
   const email = input.email.trim().toLowerCase();
   const fullName = (input.fullName ?? "").trim() || null;
@@ -121,6 +152,7 @@ export async function inviteWorkshopMember(input: {
   }
 
   const inviteToken = crypto.randomBytes(24).toString("hex");
+  const inviteExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
   const { data: memberRow, error: insertError } = await rawSupabase
     .from("workshop_members")
     .insert({
@@ -131,6 +163,7 @@ export async function inviteWorkshopMember(input: {
       role,
       status: "invited",
       invite_token: inviteToken,
+      invite_expires_at: inviteExpiresAt,
     })
     .select("id, email, full_name, role, status, invite_token, created_at, accepted_at")
     .single();
@@ -191,6 +224,8 @@ export async function updateWorkshopMemberRole(
 ): Promise<TeamActionResult> {
   const { supabase, user, error: authError } = await getAuth();
   if (!user) return { success: false, error: authError ?? "Uživatel není přihlášen." };
+  const writeCheck = await assertWorkshopWriteAccess(supabase, user.id, "canManageTeam");
+  if (!writeCheck.allowed) return { success: false, error: writeCheck.error };
   if (role !== "advisor" && role !== "mechanic") {
     return { success: false, error: "Neplatná role člena týmu." };
   }
@@ -217,6 +252,8 @@ export async function updateWorkshopMemberRole(
 export async function removeWorkshopMember(memberId: string): Promise<TeamActionResult> {
   const { supabase, user, error: authError } = await getAuth();
   if (!user) return { success: false, error: authError ?? "Uživatel není přihlášen." };
+  const writeCheck = await assertWorkshopWriteAccess(supabase, user.id, "canManageTeam");
+  if (!writeCheck.allowed) return { success: false, error: writeCheck.error };
 
   const { error } = await (supabase as unknown as {
     from: (table: string) => {
@@ -239,10 +276,15 @@ export async function removeWorkshopMember(memberId: string): Promise<TeamAction
 
 export async function acceptWorkshopInvite(token: string): Promise<TeamActionResult> {
   const cleanToken = token.trim();
-  if (!cleanToken) return { success: false, error: "Chybí token pozvánky." };
+  if (!cleanToken || !/^[a-f0-9]{48}$/i.test(cleanToken)) {
+    return { success: false, error: "Neplatný token pozvánky." };
+  }
 
   const { user, error: authError } = await getAuth();
   if (!user) return { success: false, error: authError ?? "Pro přijetí pozvánky se nejprve přihlaste." };
+  if (!user.email) {
+    return { success: false, error: "Váš účet nemá ověřenou e-mailovou adresu." };
+  }
 
   const admin = createSupabaseAdminClient();
   const rawAdmin = admin as unknown as {
@@ -250,42 +292,54 @@ export async function acceptWorkshopInvite(token: string): Promise<TeamActionRes
       select: (q: string) => {
         eq: (c: string, v: string) => {
           maybeSingle: () => Promise<{
-            data: { id: string; email: string; status: string; owner_id: string } | null;
+            data: {
+              id: string;
+              email: string;
+              status: string;
+              owner_id: string;
+              invite_expires_at: string | null;
+            } | null;
           }>;
         };
       };
       update: (v: Record<string, unknown>) => {
-        eq: (c: string, v: string) => Promise<{ error: { message: string } | null }>;
+        eq: (c: string, v: string) => {
+          eq: (c: string, v: string) => {
+            eq: (c: string, v: string) => {
+              select: (q: string) => Promise<{ data: Array<{ id: string }> | null; error: { message: string } | null }>;
+            };
+          };
+        };
       };
     };
   };
 
   const { data: invite } = await rawAdmin
     .from("workshop_members")
-    .select("id, email, status, owner_id")
+    .select("id, email, status, owner_id, invite_expires_at")
     .eq("invite_token", cleanToken)
     .maybeSingle();
 
-  if (!invite) {
+  if (!invite || invite.status !== "invited") {
     return { success: false, error: "Pozvánka nebyla nalezena nebo již byla použita." };
+  }
+
+  if (invite.invite_expires_at && new Date(invite.invite_expires_at).getTime() < Date.now()) {
+    return { success: false, error: "Platnost této pozvánky vypršela (7 dní). Požádejte majitele dílny o novou." };
   }
 
   if (invite.owner_id === user.id) {
     return { success: false, error: "Jste již majitelem této dílny." };
   }
 
-  if (invite.status === "disabled") {
-    return { success: false, error: "Tato pozvánka byla deaktivována." };
-  }
-
-  if (user.email && invite.email.toLowerCase() !== user.email.toLowerCase()) {
+  if (invite.email.toLowerCase() !== user.email.toLowerCase()) {
     return {
       success: false,
-      error: `Pozvánka je vystavena pro e-mail ${invite.email}. Přihlaste se prosím tímto účtem.`,
+      error: `Pozvánka je vystavena pro jiný e-mail. Přihlaste se prosím účtem, na který pozvánka přišla.`,
     };
   }
 
-  const { error: updateError } = await rawAdmin
+  const { data: updatedRows, error: updateError } = await rawAdmin
     .from("workshop_members")
     .update({
       user_id: user.id,
@@ -293,10 +347,13 @@ export async function acceptWorkshopInvite(token: string): Promise<TeamActionRes
       accepted_at: new Date().toISOString(),
       invite_token: null,
     })
-    .eq("id", invite.id);
+    .eq("id", invite.id)
+    .eq("status", "invited")
+    .eq("invite_token", cleanToken)
+    .select("id");
 
-  if (updateError) {
-    return { success: false, error: updateError.message };
+  if (updateError || !updatedRows || updatedRows.length === 0) {
+    return { success: false, error: updateError?.message ?? "Pozvánka již byla použita." };
   }
 
   revalidatePath("/dashboard");
@@ -312,6 +369,8 @@ export async function saveWorkshopOperationsSettings(input: {
 }): Promise<TeamActionResult> {
   const { supabase, user, error: authError } = await getAuth();
   if (!user) return { success: false, error: authError ?? "Uživatel není přihlášen." };
+  const writeCheck = await assertWorkshopWriteAccess(supabase, user.id, "canManageTeam");
+  if (!writeCheck.allowed) return { success: false, error: writeCheck.error };
 
   const rate = Number(input.defaultHourlyRate);
   if (!Number.isFinite(rate) || rate < 0 || rate > 50000) {

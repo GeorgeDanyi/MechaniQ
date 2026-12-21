@@ -7,8 +7,13 @@ import { cookies, headers } from "next/headers";
 import { Resend } from "resend";
 import type { Database } from "@/lib/database.types";
 import { escapeHtml, sanitizeEmailDisplayName } from "@/lib/html-escape";
-import { extractWorkOrderPhotoPath, resolveSignedPhotoUrl } from "@/lib/storage-photos";
+import {
+  extractWorkOrderPhotoPath,
+  isTenantOwnedPhotoPath,
+  resolveSignedPhotoUrl,
+} from "@/lib/storage-photos";
 import { DEFAULT_DVI_CHECKLIST, type DviInspectionItem, type DviSeverity } from "@/lib/dvi-types";
+import { assertWorkshopWriteAccess } from "@/lib/workshop-access";
 
 type ActionResult<T = undefined> = {
   success: boolean;
@@ -26,7 +31,11 @@ async function getAuth() {
   if (error || !user) {
     return { supabase, userId: null as string | null, error: "Uživatel není přihlášen." };
   }
-  return { supabase, userId: user.id, error: null as string | null };
+  const check = await assertWorkshopWriteAccess(supabase, user.id);
+  if (!check.allowed) {
+    return { supabase, userId: null as string | null, error: check.error };
+  }
+  return { supabase, userId: check.access.tenantUserId, error: null as string | null };
 }
 
 function getInspectionsTable(supabase: ReturnType<typeof createServerActionClient<Database>>) {
@@ -120,6 +129,15 @@ export async function addDviItem(
 
   if (!order) return { success: false, error: "Zakázka nebyla nalezena." };
 
+  const rawInputPhoto = input.photo_url?.trim() || null;
+  let safePhotoPath: string | null = null;
+  if (rawInputPhoto) {
+    if (!isTenantOwnedPhotoPath(rawInputPhoto, userId)) {
+      return { success: false, error: "Neplatná cesta k fotografii." };
+    }
+    safePhotoPath = extractWorkOrderPhotoPath(rawInputPhoto);
+  }
+
   const { data, error } = await getInspectionsTable(supabase)
     .insert({
       work_order_id: workOrderId,
@@ -132,7 +150,7 @@ export async function addDviItem(
         input.estimated_price !== null && input.estimated_price !== undefined && Number.isFinite(input.estimated_price)
           ? input.estimated_price
           : null,
-      photo_url: input.photo_url?.trim() || null,
+      photo_url: safePhotoPath,
       sort_order: input.sort_order ?? 100,
     })
     .select("*");
@@ -167,7 +185,14 @@ export async function updateDviItem(
   if (patch.note !== undefined) updateValues.note = patch.note?.trim() || null;
   if (patch.photo_url !== undefined) {
     const rawPhoto = patch.photo_url?.trim() || null;
-    updateValues.photo_url = rawPhoto ? extractWorkOrderPhotoPath(rawPhoto) || rawPhoto : null;
+    if (!rawPhoto) {
+      updateValues.photo_url = null;
+    } else {
+      if (!isTenantOwnedPhotoPath(rawPhoto, userId)) {
+        return { success: false, error: "Neplatná cesta k fotografii." };
+      }
+      updateValues.photo_url = extractWorkOrderPhotoPath(rawPhoto);
+    }
   }
   if (patch.category !== undefined) updateValues.category = patch.category.trim() || "Ostatní";
   if (patch.item_name !== undefined && patch.item_name.trim()) updateValues.item_name = patch.item_name.trim();
@@ -187,7 +212,9 @@ export async function updateDviItem(
     return { success: false, error: error?.message ?? "Změnu se nepodařilo uložit." };
   }
 
-  const signedPhotoUrl = data.photo_url ? await resolveSignedPhotoUrl(supabase, data.photo_url) : null;
+  const signedPhotoUrl = data.photo_url
+    ? await resolveSignedPhotoUrl(supabase, data.photo_url, userId)
+    : null;
   const hydratedItem: DviInspectionItem = {
     ...data,
     photo_url: signedPhotoUrl || null,

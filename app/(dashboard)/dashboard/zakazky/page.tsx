@@ -9,6 +9,7 @@ import type { Database } from "@/lib/database.types";
 import { formatCustomerName } from "@/lib/utils";
 import { formatLicensePlate } from "@/lib/vehicle-format";
 import { normalizeWorkOrderStatus } from "@/lib/work-order-statuses";
+import { getWorkshopAccessForUser } from "@/lib/workshop-access";
 
 function getName(value: unknown) {
   if (!value) return "Neznámý zákazník";
@@ -61,12 +62,15 @@ async function ZakazkyPageData({
 
   if (!user) return null;
 
+  const access = await getWorkshopAccessForUser(supabase, user.id);
+  const tenantId = access.tenantUserId;
+
   const { data, error: ordersError } = await supabase
     .from("work_orders")
     .select(
       "id, order_number, title, description, status, approval_status, estimated_completion, total_price, created_at, updated_at, customer:customers(full_name), vehicle:vehicles(license_plate, make, model)"
     )
-    .eq("user_id", user.id)
+    .eq("user_id", tenantId)
     .order("updated_at", { ascending: false });
 
   const orderRows = (data ?? []) as Array<{
@@ -90,9 +94,9 @@ async function ZakazkyPageData({
     ? await Promise.all([
         supabase
           .from("work_order_notes")
-          .select("work_order_id, created_at, user_id")
+          .select("work_order_id, created_at, user_id, note_type")
           .in("work_order_id", orderIds)
-          .neq("user_id", user.id),
+          .or(`note_type.eq.customer,user_id.neq.${user.id}`),
         supabase
           .from("work_order_note_reads")
           .select("work_order_id, last_read_at")
@@ -148,13 +152,13 @@ async function ZakazkyPageData({
   const { data: customersData } = await supabase
     .from("customers")
     .select("id, full_name, first_name, last_name, phone, email, vehicles(id, license_plate, make, model, year)")
-    .eq("user_id", user.id)
+    .eq("user_id", tenantId)
     .order("full_name");
 
   const { data: mechanicsData } = await supabase
     .from("mechanics")
     .select("id, name")
-    .eq("user_id", user.id)
+    .eq("user_id", tenantId)
     .order("name");
 
   const mechanicOptions = ((mechanicsData ?? []) as Array<{ id: string; name: string }>).map((m) => m.name);

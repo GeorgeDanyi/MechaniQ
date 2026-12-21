@@ -8,6 +8,7 @@ import { toCzechIban } from "@/lib/czech-iban";
 import type { Database, InvoicePaymentMethod, InvoiceStatus, TableRow } from "@/lib/database.types";
 import { escapeHtml, sanitizeEmailDisplayName } from "@/lib/html-escape";
 import { generateInvoicePdf } from "@/lib/invoice-pdf-generator";
+import { assertWorkshopWriteAccess, type WorkshopPermission } from "@/lib/workshop-access";
 
 type Invoice = TableRow<"invoices">;
 type BusinessSettings = TableRow<"business_settings">;
@@ -48,7 +49,7 @@ function isValidLogoDataUrl(value: string | null): boolean {
   return /^data:image\/(png|jpeg|jpg);base64,[A-Za-z0-9+/=]+$/i.test(value);
 }
 
-async function getAuthenticatedContext() {
+async function getAuthenticatedContext(requiredPermission: WorkshopPermission = "canAccessFinance") {
   const supabase = createServerActionClient<Database>({ cookies });
   const {
     data: { user },
@@ -59,7 +60,12 @@ async function getAuthenticatedContext() {
     return { supabase, userId: null as string | null, userEmail: null as string | null, error: "Uživatel není přihlášen." };
   }
 
-  return { supabase, userId: user.id, userEmail: user.email ?? null, error: null as string | null };
+  const check = await assertWorkshopWriteAccess(supabase, user.id, requiredPermission);
+  if (!check.allowed) {
+    return { supabase, userId: null as string | null, userEmail: null as string | null, error: check.error };
+  }
+
+  return { supabase, userId: check.access.tenantUserId, userEmail: user.email ?? null, error: null as string | null };
 }
 
 function revalidateInvoicePaths(invoiceId?: string) {
@@ -180,20 +186,51 @@ export async function createInvoice(
     });
   }
 
-  const { supabase, userId, error: authError } = await getAuthenticatedContext();
+  const { supabase, userId, userEmail, error: authError } = await getAuthenticatedContext();
   if (!userId) return { success: false, error: authError ?? "Uživatel není přihlášen." };
 
   let resolvedCustomerId = normalizedCustomerId;
   if (normalizedWorkOrderId) {
-    const { data: workOrderData, error: workOrderError } = await supabase
-      .from("work_orders")
-      .select("customer_id")
-      .eq("id", normalizedWorkOrderId)
-      .eq("user_id", userId)
-      .maybeSingle();
+    const [{ data: workOrderData, error: workOrderError }, { data: existingDirect }, { data: existingBatch }] =
+      await Promise.all([
+        supabase
+          .from("work_orders")
+          .select("customer_id")
+          .eq("id", normalizedWorkOrderId)
+          .eq("user_id", userId)
+          .maybeSingle(),
+        supabase
+          .from("invoices")
+          .select("id")
+          .eq("work_order_id", normalizedWorkOrderId)
+          .eq("user_id", userId)
+          .limit(1),
+        (supabase as unknown as {
+          from: (table: string) => {
+            select: (q: string) => {
+              eq: (c: string, v: string) => {
+                eq: (c: string, v: string) => {
+                  limit: (n: number) => Promise<{ data: Array<{ invoice_id: string }> | null }>;
+                };
+              };
+            };
+          };
+        })
+          .from("invoice_work_orders")
+          .select("invoice_id")
+          .eq("work_order_id", normalizedWorkOrderId)
+          .eq("user_id", userId)
+          .limit(1),
+      ]);
     if (workOrderError) return { success: false, error: workOrderError.message };
     const workOrder = workOrderData as { customer_id: string } | null;
     if (!workOrder) return { success: false, error: "Zakázka nebyla nalezena." };
+    if ((existingDirect && existingDirect.length > 0) || (existingBatch && existingBatch.length > 0)) {
+      return {
+        success: false,
+        error: "Pro tuto zakázku již byla vystavena faktura (samostatná nebo hromadná B2B).",
+      };
+    }
     resolvedCustomerId = workOrder.customer_id;
   }
 
@@ -201,18 +238,23 @@ export async function createInvoice(
     return { success: false, error: "Nepodařilo se určit zákazníka faktury." };
   }
 
-  const [{ data: customerRow, error: customerError }, { data: rawSettings, error: settingsError }] =
+  const [{ data: customerRow, error: customerError }, { data: rawSettings, error: settingsError }, { data: rawProfile }] =
     await Promise.all([
       supabase
         .from("customers")
-        .select("id, dic")
+        .select("id, full_name, address, ico, dic, email, phone")
         .eq("id", resolvedCustomerId)
         .eq("user_id", userId)
         .maybeSingle(),
       supabase
         .from("business_settings")
-        .select("is_vat_payer")
+        .select("company_name, address, ico, dic, is_vat_payer, default_vat_rate, bank_account, registry_note, invoice_footer")
         .eq("user_id", userId)
+        .maybeSingle(),
+      supabase
+        .from("profiles")
+        .select("business_name, full_name, phone")
+        .eq("id", userId)
         .maybeSingle(),
     ]);
 
@@ -220,17 +262,90 @@ export async function createInvoice(
   if (!customerRow) return { success: false, error: "Vybraný zákazník nebyl nalezen." };
   if (settingsError) return { success: false, error: settingsError.message };
 
-  const settings = rawSettings as { is_vat_payer?: boolean | null } | null;
+  const settings = rawSettings as {
+    company_name?: string | null;
+    address?: string | null;
+    ico?: string | null;
+    dic?: string | null;
+    is_vat_payer?: boolean | null;
+    default_vat_rate?: number | null;
+    bank_account?: string | null;
+    registry_note?: string | null;
+    invoice_footer?: string | null;
+  } | null;
+  const profile = rawProfile as {
+    business_name?: string | null;
+    full_name?: string | null;
+    phone?: string | null;
+  } | null;
+  const customerData = customerRow as {
+    id: string;
+    full_name?: string | null;
+    address?: string | null;
+    ico?: string | null;
+    dic?: string | null;
+    email?: string | null;
+    phone?: string | null;
+  };
+
   const isVatPayer = settings?.is_vat_payer ?? false;
-  const taxRate = isVatPayer ? 21 : 0;
+  const issuerName = settings?.company_name?.trim() || profile?.business_name?.trim() || profile?.full_name?.trim() || "";
+  const issuerAddress = settings?.address?.trim() || "";
+  const issuerIco = settings?.ico?.trim() || "";
+  const issuerDic = settings?.dic?.trim() || "";
+
+  // Mandatory Czech accounting & VAT Act (§ 29 ZDPH / § 435 OZ) validation when issuing an invoice
+  if (initialStatus !== "draft") {
+    if (!issuerName || !issuerAddress) {
+      return {
+        success: false,
+        error: "Před vystavením faktury doplňte v Nastavení -> Fakturace název firmy a sídlo dodavatele.",
+      };
+    }
+    if (isVatPayer && (!issuerIco || !issuerDic)) {
+      return {
+        success: false,
+        error: "Plátce DPH musí mít v Nastavení -> Fakturace vyplněné IČO i DIČ (§ 29 zákona o DPH).",
+      };
+    }
+    if (paymentMethod === "transfer" && !settings?.bank_account?.trim()) {
+      return {
+        success: false,
+        error: "Pro platbu převodem doplňte bankovní účet v Nastavení -> Fakturace.",
+      };
+    }
+  }
+
+  const taxRate = isVatPayer ? Number(settings?.default_vat_rate ?? 21) : 0;
 
   const subtotal = roundTo2(normalizedItems.reduce((sum, item) => sum + item.totalPrice, 0));
   const taxAmount = roundTo2((subtotal * taxRate) / 100);
   const total = roundTo2(subtotal + taxAmount);
 
   const resolvedCustomerDic =
-    (options?.customerDic !== undefined ? options.customerDic : (customerRow as { dic?: string | null }).dic)
-      ?.trim() || null;
+    (options?.customerDic !== undefined ? options.customerDic : customerData.dic)?.trim() || null;
+
+  const supplierSnapshot = {
+    name: issuerName || "Autoservis",
+    address: issuerAddress || null,
+    ico: issuerIco || null,
+    dic: isVatPayer ? issuerDic || null : null,
+    is_vat_payer: isVatPayer,
+    bank_account: settings?.bank_account?.trim() || null,
+    registry_note: settings?.registry_note?.trim() || null,
+    invoice_footer: settings?.invoice_footer?.trim() || null,
+    phone: profile?.phone?.trim() || null,
+    email: userEmail ?? null,
+  };
+
+  const customerSnapshot = {
+    name: customerData.full_name?.trim() || "Neznámý zákazník",
+    address: customerData.address?.trim() || null,
+    ico: customerData.ico?.trim() || null,
+    dic: resolvedCustomerDic,
+    email: customerData.email?.trim() || null,
+    phone: customerData.phone?.trim() || null,
+  };
 
   const { data: invoiceData, error: invoiceError } = await supabase
     .from("invoices")
@@ -243,6 +358,8 @@ export async function createInvoice(
       due_date: dueDate,
       payment_method: paymentMethod,
       customer_dic: resolvedCustomerDic,
+      supplier_snapshot: supplierSnapshot,
+      customer_snapshot: customerSnapshot,
       status: initialStatus,
       subtotal,
       tax_rate: taxRate,
@@ -447,7 +564,7 @@ export async function sendInvoiceToCustomerPlaceholder(id: string): Promise<Invo
 }
 
 export async function upsertBusinessSettings(formData: FormData): Promise<InvoiceActionResult<BusinessSettings>> {
-  const { supabase, userId, error: authError } = await getAuthenticatedContext();
+  const { supabase, userId, error: authError } = await getAuthenticatedContext("canManageTeam");
   if (!userId) return { success: false, error: authError ?? "Uživatel není přihlášen." };
 
   const defaultDueDaysRaw = String(formData.get("default_due_days") ?? "14").trim();
@@ -472,7 +589,7 @@ export async function upsertBusinessSettings(formData: FormData): Promise<Invoic
     };
   }
 
-  const payload: Database["public"]["Tables"]["business_settings"]["Insert"] = {
+  const payload: Database["public"]["Tables"]["business_settings"]["Insert"] & { registry_note?: string | null } = {
     user_id: userId,
     company_name: normalizeOptional(formData.get("company_name")),
     address: normalizeOptional(formData.get("address")),
@@ -481,6 +598,7 @@ export async function upsertBusinessSettings(formData: FormData): Promise<Invoic
     is_vat_payer: String(formData.get("is_vat_payer") ?? "") === "on",
     default_due_days: defaultDueDays,
     bank_account: bankAccount,
+    registry_note: normalizeOptional(formData.get("registry_note")),
     invoice_footer: normalizeOptional(formData.get("invoice_footer")),
     logo_data_url: logoDataUrl,
   };
@@ -505,7 +623,7 @@ export async function updateBusinessIssuerInfo(
   ico: string,
   dic: string
 ): Promise<InvoiceActionResult<BusinessSettings>> {
-  const { supabase, userId, error: authError } = await getAuthenticatedContext();
+  const { supabase, userId, error: authError } = await getAuthenticatedContext("canManageTeam");
   if (!userId) return { success: false, error: authError ?? "Uživatel není přihlášen." };
 
   const payload: Database["public"]["Tables"]["business_settings"]["Insert"] = {

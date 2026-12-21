@@ -5,6 +5,7 @@ import { createServerActionClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
 import type { Database } from "@/lib/database.types";
 import type { InventoryCategory, InventoryItemRow } from "@/lib/inventory-types";
+import { assertWorkshopWriteAccess } from "@/lib/workshop-access";
 
 type ActionResult<T = undefined> = {
   success: boolean;
@@ -21,7 +22,11 @@ async function getAuth() {
   if (error || !user) {
     return { supabase, userId: null as string | null, error: "Uživatel není přihlášen." };
   }
-  return { supabase, userId: user.id, error: null as string | null };
+  const check = await assertWorkshopWriteAccess(supabase, user.id);
+  if (!check.allowed) {
+    return { supabase, userId: null as string | null, error: check.error };
+  }
+  return { supabase, userId: check.access.tenantUserId, error: null as string | null };
 }
 
 function toNum(value: unknown, fallback = 0): number {

@@ -5,6 +5,7 @@ import { createServerActionClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
 import type { Database, TableRow } from "@/lib/database.types";
 import { DEFAULT_SMS_TEMPLATES } from "@/lib/sms-templates";
+import { assertWorkshopWriteAccess } from "@/lib/workshop-access";
 
 type SmsTemplate = TableRow<"sms_templates">;
 
@@ -25,7 +26,12 @@ async function getAuthenticatedContext() {
     return { supabase, userId: null as string | null, error: "Uživatel není přihlášen." };
   }
 
-  return { supabase, userId: user.id, error: null as string | null };
+  const check = await assertWorkshopWriteAccess(supabase, user.id, "canManageTeam");
+  if (!check.allowed) {
+    return { supabase, userId: null as string | null, error: check.error };
+  }
+
+  return { supabase, userId: check.access.tenantUserId, error: null as string | null };
 }
 
 export async function ensureDefaultSmsTemplates(): Promise<SmsTemplateActionResult> {

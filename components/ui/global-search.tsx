@@ -58,7 +58,13 @@ function getName(value: { full_name: string } | { full_name: string }[] | null |
   return value.full_name;
 }
 
-export function GlobalSearch() {
+export function GlobalSearch({
+  tenantUserId = null,
+  canAccessFinance = true,
+}: {
+  tenantUserId?: string | null;
+  canAccessFinance?: boolean;
+} = {}) {
   const supabase = createClientComponentClient<Database>();
   const router = useRouter();
   const pathname = usePathname();
@@ -66,7 +72,7 @@ export function GlobalSearch() {
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [isLoading, setLoading] = useState(false);
-  const [userId, setUserId] = useState<string | null>(null);
+  const [resolvedTenantId, setResolvedTenantId] = useState<string | null>(tenantUserId);
   const [customers, setCustomers] = useState<CustomerResult[]>([]);
   const [vehicles, setVehicles] = useState<VehicleResult[]>([]);
   const [workOrders, setWorkOrders] = useState<WorkOrderResult[]>([]);
@@ -74,14 +80,18 @@ export function GlobalSearch() {
   const [activeIndex, setActiveIndex] = useState(0);
 
   useEffect(() => {
+    if (tenantUserId) {
+      setResolvedTenantId(tenantUserId);
+      return;
+    }
     const loadUser = async () => {
       const {
         data: { user },
       } = await supabase.auth.getUser();
-      setUserId(user?.id ?? null);
+      setResolvedTenantId(user?.id ?? null);
     };
     loadUser();
-  }, [supabase]);
+  }, [supabase, tenantUserId]);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -117,7 +127,7 @@ export function GlobalSearch() {
   }, [pathname]);
 
   useEffect(() => {
-    if (!isOpen || !debouncedQuery || !userId) {
+    if (!isOpen || !debouncedQuery || !resolvedTenantId) {
       setCustomers([]);
       setVehicles([]);
       setWorkOrders([]);
@@ -128,46 +138,59 @@ export function GlobalSearch() {
 
     const runSearch = async () => {
       setLoading(true);
-      const escaped = debouncedQuery.replace(/[%_,()]/g, (ch) => (ch === "%" || ch === "_" ? `\\${ch}` : ""));
+      const escaped = debouncedQuery
+        .replace(/[.,()"'*\\]/g, "")
+        .replace(/[%_]/g, (ch) => `\\${ch}`)
+        .slice(0, 80);
+      if (!escaped.trim()) {
+        setCustomers([]);
+        setVehicles([]);
+        setWorkOrders([]);
+        setInvoices([]);
+        setLoading(false);
+        return;
+      }
       const pattern = `%${escaped}%`;
 
       const [vehiclesResult, customersResult, workOrdersResult, invoicesResult] = await Promise.all([
         supabase
           .from("vehicles")
           .select("id, license_plate, make, model, customer:customers(id, full_name)")
-          .eq("user_id", userId)
+          .eq("user_id", resolvedTenantId)
           .or(`license_plate.ilike.${pattern},vin.ilike.${pattern},make.ilike.${pattern},model.ilike.${pattern}`)
           .limit(5),
         supabase
           .from("customers")
           .select("id, full_name, phone")
-          .eq("user_id", userId)
+          .eq("user_id", resolvedTenantId)
           .or(`full_name.ilike.${pattern},phone.ilike.${pattern}`)
           .limit(3),
         supabase
           .from("work_orders")
           .select("id, order_number, title, description, customer:customers(full_name)")
-          .eq("user_id", userId)
+          .eq("user_id", resolvedTenantId)
           .or(`order_number.ilike.${pattern},title.ilike.${pattern},description.ilike.${pattern}`)
           .limit(3),
-        supabase
-          .from("invoices")
-          .select("id, invoice_number, total, customer:customers(full_name)")
-          .eq("user_id", userId)
-          .ilike("invoice_number", pattern)
-          .limit(3),
+        canAccessFinance
+          ? supabase
+              .from("invoices")
+              .select("id, invoice_number, total, customer:customers(full_name)")
+              .eq("user_id", resolvedTenantId)
+              .ilike("invoice_number", pattern)
+              .limit(3)
+          : Promise.resolve({ data: [] }),
       ]);
 
       setCustomers((customersResult.data ?? []) as CustomerResult[]);
       setVehicles((vehiclesResult.data ?? []) as VehicleResult[]);
       setWorkOrders((workOrdersResult.data ?? []) as WorkOrderResult[]);
-      setInvoices((invoicesResult.data ?? []) as InvoiceResult[]);
+      setInvoices(canAccessFinance ? ((invoicesResult.data ?? []) as InvoiceResult[]) : []);
       setActiveIndex(0);
       setLoading(false);
     };
 
     runSearch();
-  }, [debouncedQuery, isOpen, supabase, userId]);
+  }, [canAccessFinance, debouncedQuery, isOpen, resolvedTenantId, supabase]);
 
   const groupedItems = useMemo(() => {
     const customerItems: SearchItem[] = customers.map((item) => ({

@@ -1,10 +1,14 @@
 "use server";
 
+import crypto from "crypto";
 import { revalidatePath } from "next/cache";
 import { createServerActionClient } from "@supabase/auth-helpers-nextjs";
 import { cookies } from "next/headers";
 import type { Database, TableRow } from "@/lib/database.types";
+import { parseDamageMarkers } from "@/lib/intake-types";
+import { isSafeSignatureDataUrl } from "@/lib/media-validation";
 import { hasSmsPlanAccess, sendSMS } from "@/lib/sms";
+import { assertWorkshopWriteAccess } from "@/lib/workshop-access";
 import {
   formatSmsPrice,
   renderSmsTemplatePreview,
@@ -68,7 +72,12 @@ async function getAuthenticatedContext() {
     return { supabase, userId: null as string | null, error: "Uživatel není přihlášen." };
   }
 
-  return { supabase, userId: user.id, error: null as string | null };
+  const check = await assertWorkshopWriteAccess(supabase, user.id);
+  if (!check.allowed) {
+    return { supabase, userId: null as string | null, error: check.error };
+  }
+
+  return { supabase, userId: check.access.tenantUserId, error: null as string | null };
 }
 
 async function touchWorkOrder(
@@ -430,10 +439,17 @@ export async function updateWorkOrderStatus(
 
   const { data: currentOrder } = await supabase
     .from("work_orders")
-    .select("status")
+    .select("status, timer_is_running, timer_started_at, timer_total_seconds")
     .eq("id", id)
     .eq("user_id", userId)
     .maybeSingle();
+
+  const currentRow = currentOrder as {
+    status?: string | null;
+    timer_is_running?: boolean | null;
+    timer_started_at?: string | null;
+    timer_total_seconds?: number | null;
+  } | null;
 
   const updatePayload: Record<string, unknown> = { status };
   if (status === "done") {
@@ -441,6 +457,15 @@ export async function updateWorkOrderStatus(
   }
   if (status !== "done" && status !== "delivered") {
     updatePayload.estimated_completion = null;
+  }
+
+  // Auto-pause running mechanic timer when closing or cancelling a work order
+  if ((status === "done" || status === "delivered" || status === "zruseno") && currentRow?.timer_is_running) {
+    const startedMs = currentRow.timer_started_at ? new Date(currentRow.timer_started_at).getTime() : NaN;
+    const elapsedSeconds = Number.isFinite(startedMs) ? Math.max(0, Math.floor((Date.now() - startedMs) / 1000)) : 0;
+    updatePayload.timer_is_running = false;
+    updatePayload.timer_started_at = null;
+    updatePayload.timer_total_seconds = Number(currentRow.timer_total_seconds ?? 0) + elapsedSeconds;
   }
 
   const { data, error } = await supabase
@@ -455,7 +480,32 @@ export async function updateWorkOrderStatus(
     return { success: false, error: error?.message ?? "Nepodařilo se změnit stav zakázky." };
   }
 
-  const fromStatus = (currentOrder as { status?: string | null } | null)?.status ?? null;
+  const fromStatus = currentRow?.status ?? null;
+
+  // Restock deducted inventory items when transitioning to cancelled ('zruseno')
+  if (status === "zruseno" && fromStatus !== "zruseno") {
+    const { data: deductedItems } = await supabase
+      .from("work_order_items")
+      .select("inventory_item_id, quantity")
+      .eq("work_order_id", id)
+      .not("inventory_item_id", "is", null);
+
+    const rpcClient = supabase as unknown as {
+      rpc: (fn: string, params: Record<string, unknown>) => Promise<{ error: unknown }>;
+    };
+    let restockedAny = false;
+    for (const item of (deductedItems ?? []) as Array<{ inventory_item_id: string | null; quantity: number | null }>) {
+      const qty = Number(item.quantity ?? 0);
+      if (item.inventory_item_id && qty > 0) {
+        await rpcClient.rpc("adjust_inventory_stock_atomic", {
+          p_item_id: item.inventory_item_id,
+          p_delta: qty,
+        });
+        restockedAny = true;
+      }
+    }
+    if (restockedAny) revalidatePath("/dashboard/sklad");
+  }
   await supabase.from("work_order_status_logs").insert({
     work_order_id: id,
     user_id: userId,
@@ -1537,14 +1587,44 @@ export async function saveWorkOrderIntake(
       ? Math.round(payload.intake_mileage)
       : null;
 
+  const safeMarkers = parseDamageMarkers(payload.intake_damage_markers)
+    .slice(0, 50)
+    .map((marker) => ({
+      ...marker,
+      note: marker.note.slice(0, 300),
+    }));
+
+  const rawSignature = payload.customer_signature_data_url?.trim() || null;
+  if (rawSignature && !isSafeSignatureDataUrl(rawSignature)) {
+    return { success: false, error: "Podpis zákazníka má neplatný formát nebo překračuje limit." };
+  }
+
+  const signedAtIso = rawSignature ? new Date().toISOString() : null;
+  const signatureHash = rawSignature
+    ? crypto
+        .createHash("sha256")
+        .update(
+          JSON.stringify({
+            workOrderId,
+            intake_mileage: normalizedMileage,
+            intake_fuel_level: normalizedFuel,
+            intake_damage_markers: safeMarkers,
+            signed_at: signedAtIso,
+            signature: rawSignature,
+          })
+        )
+        .digest("hex")
+    : null;
+
   const { error: updateError } = await supabase
     .from("work_orders")
     .update({
-      intake_damage_markers: payload.intake_damage_markers,
+      intake_damage_markers: safeMarkers,
       intake_fuel_level: normalizedFuel,
       intake_mileage: normalizedMileage,
-      customer_signature_data_url: payload.customer_signature_data_url,
-      customer_signed_at: payload.customer_signed_at,
+      customer_signature_data_url: rawSignature,
+      customer_signed_at: signedAtIso,
+      customer_signature_hash: signatureHash,
     } as never)
     .eq("id", workOrderId)
     .eq("user_id", userId);
